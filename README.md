@@ -63,7 +63,7 @@ cargo fmt --all -- --check
 cargo test --locked
 cargo test --release --locked
 cargo clippy --all-targets --locked -- -D warnings
-cargo test --locked --no-default-features --features portable -- --show-output
+RUSTFLAGS='--cfg sha2_backend="soft"' cargo test --locked --no-default-features --features portable -- --show-output
 cargo test --release --locked -- --include-ignored --show-output
 ```
 

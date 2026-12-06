@@ -94,6 +94,9 @@ jobs:
         shell: pwsh
         run: ./.github/scripts/windows-file-access.ps1
       - name: Portable tests
+        env:
+          # sha2 0.11 selects its software backend by cfg, not by feature.
+          RUSTFLAGS: '--cfg sha2_backend="soft"'
         run: rustup run "$TDC_RUST" cargo test --locked --target "$TDC_TARGET" --no-default-features --features portable -- --show-output
       - name: Static musl release tests
         if: runner.os == 'Linux'
