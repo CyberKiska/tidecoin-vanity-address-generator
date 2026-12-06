@@ -143,7 +143,29 @@ fn report(previews: &AtomicU64, start: Instant, expected: Option<f64>) {
     );
 }
 
+/// Keep the winning secret out of core dumps and, on Linux, away from
+/// debuggers running as the same user.
+#[cfg(unix)]
+fn harden_process() -> io::Result<()> {
+    let none = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: setrlimit only reads the initialized limit.
+    if unsafe { libc::setrlimit(libc::RLIMIT_CORE, &none) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: PR_SET_DUMPABLE reads one unsigned long argument.
+    #[cfg(target_os = "linux")]
+    if unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0 as libc::c_ulong) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 fn run(args: Args) -> io::Result<()> {
+    #[cfg(unix)]
+    harden_process().map_err(|e| io::Error::other(format!("cannot disable core dumps: {e}")))?;
     let pattern = Pattern::new(&args.prefix, &args.postfix)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     let expected = pattern.expected_attempts();
@@ -247,5 +269,22 @@ mod tests {
         assert_eq!(found_address, expected_address);
         assert_eq!(found.public(), expected.public());
         assert!(previews.load(Relaxed) > 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hardening_disables_core_dumps() {
+        harden_process().unwrap();
+        let mut limit = libc::rlimit {
+            rlim_cur: 1,
+            rlim_max: 1,
+        };
+        // SAFETY: getrlimit writes one rlimit.
+        assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_CORE, &mut limit) }, 0);
+        assert_eq!((limit.rlim_cur, limit.rlim_max), (0, 0));
+        // SAFETY: PR_GET_DUMPABLE takes no further arguments.
+        #[cfg(target_os = "linux")]
+        assert_eq!(unsafe { libc::prctl(libc::PR_GET_DUMPABLE) }, 0);
+        println!("PASS process hardening: core dumps disabled");
     }
 }
