@@ -208,14 +208,14 @@ def hash160(value):
         raise MissingPrerequisite("Python hashlib needs RIPEMD-160 support") from None
 
 
-def mine_export(miner, path):
+def mine_export(miner, path, prefix):
     mined = capture(
-        [str(miner.resolve()), "--workers=1", "--prefix=T", "--out", str(path)],
+        [str(miner.resolve()), "--workers=1", f"--prefix={prefix}", "--out", str(path)],
         "tdc-vanity", timeout=60,
     )
     address, _, wif = path.read_text(encoding="ascii").strip().partition(":")
     path.unlink()
-    require(address == mined and address.startswith("T") and bool(wif),
+    require(address == mined and address.startswith(prefix) and bool(wif),
             "Miner stdout and the legacy export disagree")
     payload = decode_base58check(wif)
     public_offset = 1 + FALCON_SECRET_BYTES + 1
@@ -311,7 +311,7 @@ def run(options, results):
         root = Path(directory)
         with stage(results, STAGES[0]):
             address, wif, payload, public_key, redeem_script = mine_export(
-                options.miner, root / "disposable.wif",
+                options.miner, root / "disposable.wif", options.prefix,
             )
             script_hash = hash160(redeem_script)
             require(address == encode_base58check(bytes([MAINNET_P2SH]) + script_hash),
@@ -363,6 +363,9 @@ def main():
     parser.add_argument("--miner", required=True, type=Path)
     parser.add_argument("--daemon", default="tidecoind")
     parser.add_argument("--cli", default="tidecoin-cli")
+    # A longer prefix makes the miner export a rotated key: rotation 0 of a
+    # seed matches "TDe" with probability below 0.1%.
+    parser.add_argument("--prefix", default="TDe")
     options = parser.parse_args()
     print(f"Core reference {CORE_VERSION} ({CORE_REVISION})", flush=True)
     results = dict.fromkeys(STAGES, "NOT RUN")
