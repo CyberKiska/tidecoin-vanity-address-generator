@@ -82,6 +82,40 @@ fn umask_removing_owner_read_is_refused_before_mining() {
     println!("PASS umask 0777: rejected before mining and no output left behind");
 }
 
+#[cfg(unix)]
+#[test]
+fn directories_others_can_write_are_refused_before_mining() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempdir().unwrap();
+    let run = |mode| {
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(mode)).unwrap();
+        cli()
+            .args(["--prefix=T", "--workers=1", "--out"])
+            .arg(dir.path().join("match.wif"))
+            .output()
+            .unwrap()
+    };
+    for mode in [0o770, 0o707] {
+        let result = run(mode);
+        assert!(!result.status.success());
+        assert!(result.stdout.is_empty());
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(stderr.contains("other users can rename files"), "{stderr}");
+        assert!(!stderr.contains("Search workers"), "{stderr}");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+    // A sticky directory, like /tmp, lets only the file's owner rename it.
+    let result = run(0o1777);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    println!("PASS shared output directories: rejected before mining; sticky accepted");
+}
+
 #[test]
 fn trailing_directory_separators_are_refused_before_mining() {
     let dir = tempdir().unwrap();

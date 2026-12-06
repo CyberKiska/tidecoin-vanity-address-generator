@@ -52,31 +52,37 @@ impl<'a> Destination<'a> {
         file.write_all(wif)?;
         file.write_all(b"\n")?;
         file.as_file().sync_all()?;
-        if let Err(tempfile::PersistError { error, file }) = file.persist_noclobber(self.path) {
-            // Never discard a mined key: leave the synced staging file in place.
-            let kept = match file.keep() {
-                Ok((_, path)) => {
-                    let kept = format!("the key file was kept at {}", path.display());
-                    #[cfg(unix)]
-                    let kept = match sync_directory(self.parent) {
-                        Ok(()) => kept,
-                        Err(e) => format!("{kept}; directory sync failed: {e}"),
-                    };
-                    kept
-                }
-                Err(tempfile::PersistError { error, mut file }) => {
-                    // Keep the record even if the OS cannot clear its temporary attributes.
-                    file.disable_cleanup(true);
-                    format!(
-                        "the staged key file remains at {}, but marking it permanent failed: {error}",
-                        file.path().display()
-                    )
-                }
-            };
-            return Err(io::Error::new(
-                error.kind(),
-                format!("cannot publish {}: {error}; {kept}", self.path.display()),
-            ));
+        match file.persist_noclobber(self.path) {
+            #[cfg(unix)]
+            Ok(published) => check_published(&published, self.path)?,
+            #[cfg(not(unix))]
+            Ok(_) => {}
+            Err(tempfile::PersistError { error, file }) => {
+                // Never discard a mined key: leave the synced staging file in place.
+                let kept = match file.keep() {
+                    Ok((_, path)) => {
+                        let kept = format!("the key file was kept at {}", path.display());
+                        #[cfg(unix)]
+                        let kept = match sync_directory(self.parent) {
+                            Ok(()) => kept,
+                            Err(e) => format!("{kept}; directory sync failed: {e}"),
+                        };
+                        kept
+                    }
+                    Err(tempfile::PersistError { error, mut file }) => {
+                        // Keep the record even if the OS cannot clear its temporary attributes.
+                        file.disable_cleanup(true);
+                        format!(
+                            "the staged key file remains at {}, but marking it permanent failed: {error}",
+                            file.path().display()
+                        )
+                    }
+                };
+                return Err(io::Error::new(
+                    error.kind(),
+                    format!("cannot publish {}: {error}; {kept}", self.path.display()),
+                ));
+            }
         }
         #[cfg(unix)]
         sync_directory(self.parent).map_err(|e| {
@@ -97,6 +103,37 @@ fn staging_file() -> tempfile::Builder<'static, 'static> {
 #[cfg(unix)]
 fn sync_directory(path: &Path) -> io::Result<()> {
     fs::File::open(path)?.sync_all()
+}
+
+/// Publication renames by name, so confirm the name now holds the file we wrote.
+#[cfg(unix)]
+fn check_published(file: &fs::File, path: &Path) -> io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let (ours, named) = (file.metadata()?, fs::symlink_metadata(path)?);
+    if (ours.dev(), ours.ino()) != (named.dev(), named.ino()) {
+        return Err(io::Error::other(format!(
+            "{} was replaced during publication; do not use it. The mined key was not exported",
+            path.display()
+        )));
+    }
+    Ok(())
+}
+
+/// Anyone else who can rename entries in the directory could swap the key file.
+/// The sticky bit limits renames and deletions to each file's owner.
+#[cfg(unix)]
+fn check_directory(parent: &Path, uid: libc::uid_t) -> io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let dir = fs::metadata(parent)?;
+    let owned = i64::from(dir.uid()) == i64::from(uid) || dir.uid() == 0;
+    let shared = dir.mode() & 0o022 != 0 && dir.mode() & 0o1000 == 0;
+    if !owned || shared {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "other users can rename files in the output directory; choose a directory you own that only you can write to",
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -136,6 +173,7 @@ fn private_temp(parent: &Path) -> io::Result<NamedTempFile> {
             "the output volume ignores file ownership; choose a private directory on a volume that enforces it",
         ));
     }
+    check_directory(parent, uid)?;
     Ok(file)
 }
 
@@ -326,5 +364,20 @@ mod tests {
         assert!(diagnostic.contains(&format!("was kept at {}", kept.display())));
         assert!(!diagnostic.contains("test-wif-"));
         file_access_tests::check_records(dir.path(), [(&path, winner), (&kept, loser)]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_published_name_that_holds_another_file_is_rejected() {
+        let dir = file_access_tests::directory();
+        let (ours, theirs) = (dir.path().join("ours"), dir.path().join("theirs"));
+        fs::write(&ours, b"ours").unwrap();
+        fs::write(&theirs, b"theirs").unwrap();
+        let file = fs::File::open(&ours).unwrap();
+        check_published(&file, &ours).unwrap();
+        let error = check_published(&file, &theirs).unwrap_err().to_string();
+        assert!(error.contains("do not use it"), "{error}");
+        std::os::unix::fs::symlink(&ours, dir.path().join("link")).unwrap();
+        assert!(check_published(&file, &dir.path().join("link")).is_err());
     }
 }
