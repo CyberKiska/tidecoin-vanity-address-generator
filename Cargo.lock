@@ -304,6 +304,7 @@ dependencies = [
  "tide-fn-dsa-comm",
  "tide-fn-dsa-kgen",
  "tide-fn-dsa-sign",
+ "tide-fn-dsa-vrfy",
  "windows-sys",
  "zeroize",
 ]
@@ -352,6 +353,15 @@ checksum = "4622f0c3b2d86171b7722f87efd1e0d37be0ea77cf036b4807c22743738cbe9b"
 dependencies = [
  "tide-fn-dsa-comm",
  "zeroize",
+]
+
+[[package]]
+name = "tide-fn-dsa-vrfy"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cf2cf0b5abf922b3a7e747b5a6832855e4db2b04e9357deb741ba0082724de10"
+dependencies = [
+ "tide-fn-dsa-comm",
 ]
 
 [[package]]

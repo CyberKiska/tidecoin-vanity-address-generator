@@ -30,8 +30,8 @@ fn first_match_is_private_recoverable_and_never_overwritten() {
     let stderr = String::from_utf8(first.stderr).unwrap();
     assert!(!stderr.contains(wif));
     assert!(stderr.contains("estimated address trials per match"));
-    assert!(stderr.contains("candidates previewed"));
-    assert!(stderr.contains("previews/s"));
+    assert!(stderr.contains("candidate keys"));
+    assert!(stderr.contains("keys/s"));
     assert!(address.starts_with('T'));
     let mut decoded = [0; 2184];
     assert_eq!(

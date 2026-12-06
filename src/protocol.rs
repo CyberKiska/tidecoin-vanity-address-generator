@@ -4,18 +4,24 @@ use std::ops::RangeInclusive;
 
 use ripemd::Ripemd160;
 use sha2::{Digest, Sha256};
-use tide_fn_dsa_comm::{codec, mq};
+use tide_fn_dsa_comm::shake::SHAKE256;
+use tide_fn_dsa_comm::{CryptoRng, FalconProfile, RngCore, RngError, codec, mq};
 use tide_fn_dsa_kgen::{
     FALCON_KEYGEN_SEED_SIZE, FN_DSA_LOGN_512, KeyPairGenerator512, SIGN_KEY_SIZE_512,
     VRFY_KEY_SIZE_512,
 };
-use tide_fn_dsa_sign::{SigningKey, SigningKey512};
+use tide_fn_dsa_sign::{SIGNATURE_SIZE_512, SigningKey, SigningKey512};
+use tide_fn_dsa_vrfy::{VerifyingKey, VerifyingKey512};
 use zeroize::Zeroizing;
 
 pub const ADDRESS_LEN: usize = 34;
 const SCRIPT_VERSION: u8 = 65;
 const WIF_VERSION: u8 = 125;
 const SCHEME: u8 = 7;
+const N: usize = 1 << FN_DSA_LOGN_512;
+const Q: u16 = 12289;
+/// Candidate keys per seed: x^(2N) = 1 in Z[x]/(x^N + 1).
+pub const ROTATIONS: usize = 2 * N;
 pub type ScriptHash = [u8; 20];
 pub type Address = [u8; ADDRESS_LEN];
 pub type Public = [u8; VRFY_KEY_SIZE_512];
@@ -52,6 +58,31 @@ impl KeyPair {
         &self.public
     }
 
+    /// The key (f, x^k g) with F' = x^-k F. Its G' = h' F' equals G, and
+    /// f G' - (x^k g)(x^-k F) = f G - g F = q, so no new NTRU solve is needed.
+    /// A signed rotation keeps every coefficient's magnitude and every
+    /// |g(zeta)|, so the norms, parity and Gram-Schmidt quality are unchanged.
+    pub fn rotated(&self, k: usize) -> io::Result<Self> {
+        let invalid = || io::Error::other("cannot decode the secret key to rotate it");
+        let mut polys = Zeroizing::new([[0i8; N]; 4]);
+        let [f, g, big_f, turned] = &mut *polys;
+        decode_secret(&self.secret, f, g, big_f).ok_or_else(invalid)?;
+        let mut pair = Self::empty();
+        pair.secret[0] = self.secret[0];
+        let mut at = 1;
+        at += codec::trim_i8_encode(f, 6, &mut pair.secret[at..]).map_err(|_| invalid())?;
+        rotate_small(g, k, turned);
+        at += codec::trim_i8_encode(turned, 6, &mut pair.secret[at..]).map_err(|_| invalid())?;
+        rotate_small(big_f, (ROTATIONS - k) % ROTATIONS, turned);
+        codec::trim_i8_encode(turned, 8, &mut pair.secret[at..]).map_err(|_| invalid())?;
+        let mut h = decode_public(&self.public).ok_or_else(invalid)?;
+        for _ in 0..k {
+            times_x(&mut h);
+        }
+        encode_public(&h, &mut pair.public);
+        Ok(pair)
+    }
+
     pub fn verified_wif(&self, expected: &Address) -> io::Result<Zeroizing<Vec<u8>>> {
         let sk = SigningKey512::decode(&self.secret)
             .ok_or_else(|| io::Error::other("Falcon secret-key validation failed"))?;
@@ -65,6 +96,7 @@ impl KeyPair {
         }
         check_ntru_equation(&self.secret)
             .ok_or_else(|| io::Error::other("the secret key fails the NTRU equation"))?;
+        sign_and_verify(&self.secret, &derived)?;
         // 0x7d || raw secret || 0x01 || raw public || checksum.
         let mut body = Zeroizing::new(Vec::with_capacity(
             SIGN_KEY_SIZE_512 + 1 + VRFY_KEY_SIZE_512,
@@ -86,13 +118,10 @@ impl KeyPair {
 /// Key decoding only range-checks G = gF/f mod q: F = 0 gives G = 0 and passes,
 /// yet such a key cannot sign. Check the equation over the integers.
 fn check_ntru_equation(secret: &[u8]) -> Option<()> {
-    const N: usize = 1 << FN_DSA_LOGN_512;
     let logn = FN_DSA_LOGN_512;
     let mut polys = Zeroizing::new([[0i8; N]; 4]);
     let [f, g, big_f, big_g] = &mut *polys;
-    let j = 1 + codec::trim_i8_decode(&secret[1..], f, 6).ok()?;
-    let j = j + codec::trim_i8_decode(&secret[j..], g, 6).ok()?;
-    codec::trim_i8_decode(&secret[j..], big_f, 8).ok()?;
+    decode_secret(secret, f, g, big_f)?;
 
     // G = h * F mod q with h = g / f, then require small coefficients.
     let mut ntt = Zeroizing::new([[0u16; N]; 2]);
@@ -122,6 +151,108 @@ fn check_ntru_equation(secret: &[u8]) -> Option<()> {
     }
     (d[0] == 12289 && d[1..].iter().all(|&x| x == 0)).then_some(())
 }
+
+/// f, g and F from a raw Falcon-512 secret key, after its header byte.
+fn decode_secret(
+    secret: &[u8],
+    f: &mut [i8; N],
+    g: &mut [i8; N],
+    big_f: &mut [i8; N],
+) -> Option<()> {
+    let j = 1 + codec::trim_i8_decode(secret.get(1..)?, f, 6).ok()?;
+    let j = j + codec::trim_i8_decode(secret.get(j..)?, g, 6).ok()?;
+    codec::trim_i8_decode(secret.get(j..)?, big_f, 8).ok()?;
+    Some(())
+}
+
+/// x^k a in Z[x]/(x^N + 1), for k < 2N: coefficient i moves to i + k and
+/// changes sign each time it passes x^N.
+fn rotate_small(a: &[i8; N], k: usize, out: &mut [i8; N]) {
+    for (i, &c) in a.iter().enumerate() {
+        let j = (i + k) % ROTATIONS;
+        out[j % N] = if j < N { c } else { -c };
+    }
+}
+
+/// The public key's h, in [0, q).
+pub fn decode_public(public: &Public) -> Option<[u16; N]> {
+    let mut h = [0; N];
+    (public[0] == FN_DSA_LOGN_512 as u8 && codec::modq_decode(&public[1..], &mut h).is_ok())
+        .then_some(h)
+}
+
+pub fn encode_public(h: &[u16; N], public: &mut Public) {
+    public[0] = FN_DSA_LOGN_512 as u8;
+    codec::modq_encode(h, &mut public[1..]).expect("h has N coefficients below q");
+}
+
+/// h <- x h mod (x^N + 1, q).
+pub fn times_x(h: &mut [u16; N]) {
+    let top = h[N - 1];
+    h.copy_within(..N - 1, 1);
+    h[0] = (Q - top) % Q;
+}
+
+/// Signs a fixed message in Tidecoin's strict Falcon-512 mode and checks the
+/// signature with the separate verifier, which must also reject another message.
+fn sign_and_verify(secret: &[u8], public: &Public) -> io::Result<()> {
+    let failed = || io::Error::other("the key pair failed its signing self-test");
+    let mut sk = SigningKey512::decode(secret).ok_or_else(failed)?;
+    let vk = VerifyingKey512::decode(public).ok_or_else(failed)?;
+    let mut rng = ShakeRng::new()?;
+    let mut sig = [0; SIGNATURE_SIZE_512];
+    let message = b"tdc-vanity export self-test";
+    let len = sk
+        .sign_falcon(&mut rng, FalconProfile::TidecoinStrict, message, &mut sig)
+        .map_err(|_| failed())?;
+    let sig = &sig[..len];
+    let good = vk.verify_falcon(FalconProfile::TidecoinStrict, sig, message);
+    let other = vk.verify_falcon(
+        FalconProfile::TidecoinStrict,
+        sig,
+        b"tdc-vanity other message",
+    );
+    (good && !other).then_some(()).ok_or_else(failed)
+}
+
+/// SHAKE256 over 32 bytes from the OS, for the self-test signature's nonce
+/// and sampler. The signature is discarded.
+struct ShakeRng(SHAKE256);
+
+impl ShakeRng {
+    fn new() -> io::Result<Self> {
+        let mut seed = Zeroizing::new([0; 32]);
+        getrandom::fill(&mut *seed).map_err(io::Error::other)?;
+        let mut shake = SHAKE256::new();
+        shake
+            .inject(&*seed)
+            .map_err(|e| io::Error::other(e.to_string()))?;
+        shake.flip().map_err(|e| io::Error::other(e.to_string()))?;
+        Ok(Self(shake))
+    }
+}
+
+impl RngCore for ShakeRng {
+    fn next_u32(&mut self) -> u32 {
+        self.next_u64() as u32
+    }
+    fn next_u64(&mut self) -> u64 {
+        let mut b = [0; 8];
+        self.fill_bytes(&mut b);
+        u64::from_le_bytes(b)
+    }
+    fn fill_bytes(&mut self, dest: &mut [u8]) {
+        self.0
+            .extract(dest)
+            .expect("a flipped SHAKE256 always extracts");
+    }
+    fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), RngError> {
+        self.fill_bytes(dest);
+        Ok(())
+    }
+}
+
+impl CryptoRng for ShakeRng {}
 
 pub fn script_hash(public: &Public) -> ScriptHash {
     // CPubKey::GetID hashes all 898 bytes, including both the scheme and Falcon headers.
@@ -210,6 +341,64 @@ mod tests {
             assert_eq!(hex::encode(Sha256::digest(pair.public)), pk);
             assert_eq!(hex::encode(Sha256::digest(&*pair.secret)), sk);
         }
+    }
+
+    #[test]
+    fn rotations_cycle_through_distinct_public_keys() {
+        let mut generator = KeyPairGenerator512::default();
+        let pair = KeyPair::from_seed(&mut generator, &[4; FALCON_KEYGEN_SEED_SIZE]).unwrap();
+        let start = decode_public(pair.public()).unwrap();
+        let mut h = start;
+        let mut seen = std::collections::HashSet::new();
+        let mut public = [0; VRFY_KEY_SIZE_512];
+        for k in 0..ROTATIONS {
+            encode_public(&h, &mut public);
+            assert!(seen.insert(public), "rotation {k} repeats a public key");
+            times_x(&mut h);
+        }
+        assert_eq!(h, start, "x^2N must be 1");
+        // x^N = -1.
+        for _ in 0..N {
+            times_x(&mut h);
+        }
+        assert!(h.iter().zip(&start).all(|(&a, &b)| (a + b) % Q == 0));
+    }
+
+    #[test]
+    fn rotated_keys_are_valid_exportable_pairs() {
+        let mut generator = KeyPairGenerator512::default();
+        for byte in [0, 1, 2, 9] {
+            let pair =
+                KeyPair::from_seed(&mut generator, &[byte; FALCON_KEYGEN_SEED_SIZE]).unwrap();
+            let mut h = decode_public(pair.public()).unwrap();
+            let mut expected = [0; VRFY_KEY_SIZE_512];
+            for k in 0..ROTATIONS {
+                if [0, 1, 2, 255, 511, 512, 513, 700, 1023].contains(&k) {
+                    let rotated = pair.rotated(k).unwrap();
+                    encode_public(&h, &mut expected);
+                    assert_eq!(rotated.public(), &expected, "seed {byte} rotation {k}");
+                    // Decodes, re-derives h, satisfies fG - gF = q, signs and verifies.
+                    let addr = address(&script_hash(rotated.public()));
+                    rotated.verified_wif(&addr).unwrap();
+                    assert_eq!(
+                        k == 0,
+                        rotated.secret == pair.secret,
+                        "seed {byte} rotation {k}"
+                    );
+                }
+                times_x(&mut h);
+            }
+        }
+        println!("PASS rotated keys: re-derived, NTRU equation, strict Falcon sign/verify");
+    }
+
+    #[test]
+    fn signing_self_test_rejects_a_foreign_public_key() {
+        let mut generator = KeyPairGenerator512::default();
+        let a = KeyPair::from_seed(&mut generator, &[0; FALCON_KEYGEN_SEED_SIZE]).unwrap();
+        let b = KeyPair::from_seed(&mut generator, &[1; FALCON_KEYGEN_SEED_SIZE]).unwrap();
+        sign_and_verify(&a.secret, a.public()).unwrap();
+        assert!(sign_and_verify(&a.secret, b.public()).is_err());
     }
 
     #[test]

@@ -16,7 +16,7 @@ use clap::Parser;
 use output::Destination;
 use pattern::{MAX_EXPECTED_ATTEMPTS, Pattern};
 use preview::{Preview, Seed};
-use protocol::{Address, KeyPair, script_hash};
+use protocol::{Address, KeyPair, ROTATIONS, decode_public, encode_public, script_hash, times_x};
 use tide_fn_dsa_kgen::{FALCON_KEYGEN_SEED_SIZE, KeyPairGenerator512, VRFY_KEY_SIZE_512};
 use zeroize::Zeroizing;
 
@@ -43,24 +43,39 @@ struct Args {
 fn worker(
     pattern: &Pattern,
     stop: &AtomicBool,
-    previews: &AtomicU64,
+    candidates: &AtomicU64,
     mut fresh: impl FnMut(&mut Seed) -> io::Result<()>,
 ) -> io::Result<Option<(Address, KeyPair)>> {
     let mut preview = Preview::new();
     let mut generator = KeyPairGenerator512::default();
     let mut seed = Zeroizing::new([0; FALCON_KEYGEN_SEED_SIZE]);
-    let mut public = [0; VRFY_KEY_SIZE_512];
+    let (mut public, mut rotated) = ([0; VRFY_KEY_SIZE_512], [0; VRFY_KEY_SIZE_512]);
     while !stop.load(Relaxed) {
         preview.next(&mut fresh, &mut seed, &mut public)?;
-        previews.fetch_add(1, Relaxed);
-        let Some(addr) = pattern.candidate(&script_hash(&public)) else {
+        // Each seed's key yields ROTATIONS keys (f, x^k g); see KeyPair::rotated.
+        let mut h = decode_public(&public).expect("the preview encodes a valid h");
+        let mut k = 0;
+        let hit = loop {
+            if k == ROTATIONS || stop.load(Relaxed) {
+                break None;
+            }
+            encode_public(&h, &mut rotated);
+            if let Some(addr) = pattern.candidate(&script_hash(&rotated)) {
+                break Some(addr);
+            }
+            times_x(&mut h);
+            k += 1;
+        };
+        // One shared counter update per seed keeps workers off its cache line.
+        candidates.fetch_add(k as u64 + hit.is_some() as u64, Relaxed);
+        let Some(addr) = hit else {
             continue;
         };
         // Only matches pay for full keygen. If it retries past the previewed
-        // pair, its address can change, so discard the match.
+        // pair, every rotation of the preview is wrong, so drop the seed.
         let pair = KeyPair::from_seed(&mut generator, &seed)?;
         if pair.public() == &public {
-            return Ok(Some((addr, pair)));
+            return Ok(Some((addr, pair.rotated(k)?)));
         }
     }
     Ok(None)
@@ -68,7 +83,7 @@ fn worker(
 
 fn search(pattern: &Pattern, workers: usize) -> io::Result<(Address, KeyPair)> {
     let stop = AtomicBool::new(false);
-    let previews = AtomicU64::new(0);
+    let candidates = AtomicU64::new(0);
     let start = Instant::now();
     let expected = pattern.expected_attempts();
     let _ = writeln!(
@@ -77,7 +92,7 @@ fn search(pattern: &Pattern, workers: usize) -> io::Result<(Address, KeyPair)> {
     );
     let result = thread::scope(|scope| {
         let (tx, rx) = mpsc::channel();
-        let (stop, previews) = (&stop, &previews);
+        let (stop, candidates) = (&stop, &candidates);
         for _ in 0..workers {
             if stop.load(Relaxed) {
                 break;
@@ -86,7 +101,7 @@ fn search(pattern: &Pattern, workers: usize) -> io::Result<(Address, KeyPair)> {
             let spawned = thread::Builder::new().spawn_scoped(scope, move || {
                 // A failed worker must also wake the coordinator and cancel its peers.
                 let result = std::panic::catch_unwind(|| {
-                    worker(pattern, stop, previews, |seed| {
+                    worker(pattern, stop, candidates, |seed| {
                         getrandom::fill(seed).map_err(io::Error::other)
                     })
                 })
@@ -112,16 +127,16 @@ fn search(pattern: &Pattern, workers: usize) -> io::Result<(Address, KeyPair)> {
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
                     return Err(io::Error::other("all workers exited"));
                 }
-                Err(mpsc::RecvTimeoutError::Timeout) => report(previews, start, Some(expected)),
+                Err(mpsc::RecvTimeoutError::Timeout) => report(candidates, start, Some(expected)),
             }
         }
     });
-    report(&previews, start, None);
+    report(&candidates, start, None);
     result
 }
 
-fn report(previews: &AtomicU64, start: Instant, expected: Option<f64>) {
-    let n = previews.load(Relaxed);
+fn report(candidates: &AtomicU64, start: Instant, expected: Option<f64>) {
+    let n = candidates.load(Relaxed);
     let rate = n as f64 / start.elapsed().as_secs_f64();
     let eta = expected.map_or(String::new(), |e| {
         // The search is memoryless: the average wait never shrinks.
@@ -139,7 +154,7 @@ fn report(previews: &AtomicU64, start: Instant, expected: Option<f64>) {
     });
     let _ = writeln!(
         io::stderr().lock(),
-        "{n} candidates previewed, {rate:.1} previews/s{eta}"
+        "{n} candidate keys, {rate:.1} keys/s{eta}"
     );
 }
 
@@ -269,6 +284,28 @@ mod tests {
         assert_eq!(found_address, expected_address);
         assert_eq!(found.public(), expected.public());
         assert!(previews.load(Relaxed) > 1);
+    }
+
+    #[test]
+    fn worker_returns_the_rotation_whose_address_matches() {
+        // Core vector seed 0, whose preview equals full keygen.
+        let seed = [0; FALCON_KEYGEN_SEED_SIZE];
+        let mut generator = KeyPairGenerator512::default();
+        let base = KeyPair::from_seed(&mut generator, &seed).unwrap();
+        let target = base.rotated(700).unwrap();
+        let wanted = address(&script_hash(target.public()));
+        let pattern = Pattern::new(std::str::from_utf8(&wanted).unwrap(), "").unwrap();
+        let candidates = AtomicU64::new(0);
+        let (found_address, found) = worker(&pattern, &AtomicBool::new(false), &candidates, |s| {
+            *s = seed;
+            Ok(())
+        })
+        .unwrap()
+        .expect("rotation 700 of the first seed matches");
+        assert_eq!(found_address, wanted);
+        assert_eq!(found.public(), target.public());
+        found.verified_wif(&found_address).unwrap();
+        assert_eq!(candidates.load(Relaxed), 701);
     }
 
     #[cfg(unix)]

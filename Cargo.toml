@@ -10,7 +10,7 @@ description = "Parallel mainnet Tidecoin P2SH-P2WPKH vanity address generator"
 [features]
 default = ["arm-sha3"]
 arm-sha3 = ["keccak/asm"]
-portable = ["tide-fn-dsa-kgen/no_avx2", "tide-fn-dsa-sign/no_avx2", "sha2/force-soft"]
+portable = ["tide-fn-dsa-kgen/no_avx2", "tide-fn-dsa-sign/no_avx2", "tide-fn-dsa-vrfy/no_avx2", "sha2/force-soft"]
 
 [dependencies]
 bs58 = { version = "0.5.1", default-features = false, features = ["check"] }
@@ -23,6 +23,7 @@ tempfile = "3.27"
 tide-fn-dsa-comm = "=0.5.0"
 tide-fn-dsa-kgen = "=0.5.0"
 tide-fn-dsa-sign = { version = "=0.5.0", features = ["small_context"] }
+tide-fn-dsa-vrfy = "=0.5.0"
 zeroize = "1.9"
 
 [target.'cfg(unix)'.dependencies]
