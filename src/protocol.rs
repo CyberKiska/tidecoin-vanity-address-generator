@@ -266,6 +266,16 @@ pub fn script_hash(public: &Public) -> ScriptHash {
     Ripemd160::digest(Sha256::digest(redeem)).into()
 }
 
+/// Version, script hash and checksum: the 25 bytes an address encodes.
+pub fn payload(hash: &ScriptHash) -> [u8; 25] {
+    let mut bytes = [0; 25];
+    bytes[0] = SCRIPT_VERSION;
+    bytes[1..21].copy_from_slice(hash);
+    let check = Sha256::digest(Sha256::digest(&bytes[..21]));
+    bytes[21..].copy_from_slice(&check[..4]);
+    bytes
+}
+
 pub fn address(hash: &ScriptHash) -> Address {
     let mut bytes = [0; ADDRESS_LEN];
     let len = bs58::encode(hash)

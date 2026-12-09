@@ -1,4 +1,4 @@
-use crate::protocol::{ADDRESS_LEN, Address, ScriptHash, address, prefix_bounds};
+use crate::protocol::{ADDRESS_LEN, Address, ScriptHash, address, payload, prefix_bounds};
 use std::ops::RangeInclusive;
 
 const ALPHABET: &[u8] = b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
@@ -11,6 +11,8 @@ pub struct Pattern {
     prefix: Vec<u8>,
     postfix: Vec<u8>,
     range: RangeInclusive<ScriptHash>,
+    /// 58^d and the value of the postfix's last d digits.
+    tail: (u64, u64),
 }
 
 impl Pattern {
@@ -51,10 +53,23 @@ impl Pattern {
         let prefix = mask[..prefix_len].to_vec();
         let range =
             prefix_bounds(&prefix).ok_or("prefix is outside the mainnet T address range")?;
+        // The last d digits of an address are its payload modulo 58^d. Five
+        // digits keep the arithmetic in u64 and let one hash in 6.6e8 through.
+        let tail = postfix[postfix.len().saturating_sub(5)..].iter().fold(
+            (1, 0),
+            |(modulus, value), &ch| {
+                let digit = ALPHABET
+                    .iter()
+                    .position(|&a| a == ch)
+                    .expect("checked above");
+                (modulus * 58, value * 58 + digit as u64)
+            },
+        );
         Ok(Self {
             prefix,
             postfix: postfix.to_vec(),
             range,
+            tail,
         })
     }
 
@@ -76,11 +91,21 @@ impl Pattern {
     }
 
     pub fn candidate(&self, hash: &ScriptHash) -> Option<Address> {
-        if !self.range.contains(hash) {
+        if !self.range.contains(hash) || !self.tail_matches(hash) {
             return None;
         }
         let text = address(hash);
         (text.starts_with(&self.prefix) && text.ends_with(&self.postfix)).then_some(text)
+    }
+
+    /// Necessary for a postfix match, without Base58 encoding.
+    fn tail_matches(&self, hash: &ScriptHash) -> bool {
+        let (modulus, value) = self.tail;
+        modulus == 1
+            || payload(hash)
+                .iter()
+                .fold(0, |r, &b| (r * 256 + u64::from(b)) % modulus)
+                == value
     }
 }
 
@@ -101,6 +126,32 @@ mod tests {
             }
             let suffix = Pattern::new("", &s[2..]).unwrap();
             assert_eq!(suffix.candidate(&hash), Some(encoded));
+        }
+    }
+
+    #[test]
+    fn tail_arithmetic_agrees_with_base58() {
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let mut hash = [0; 20];
+        for _ in 0..2_000 {
+            for b in &mut hash {
+                state = state
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1);
+                *b = (state >> 56) as u8;
+            }
+            let encoded = address(&hash);
+            let s = std::str::from_utf8(&encoded).unwrap();
+            let own = (1..=7).map(|d| &s[ADDRESS_LEN - d..]);
+            for postfix in own.chain(["1", "z", "zz", "abc", "Tide", "11111", "x9zzz1"]) {
+                let pattern = Pattern::new("", postfix).unwrap();
+                let tail = &postfix[postfix.len().saturating_sub(5)..];
+                assert_eq!(
+                    pattern.tail_matches(&hash),
+                    s.ends_with(tail),
+                    "{s} / {postfix}"
+                );
+            }
         }
     }
 
