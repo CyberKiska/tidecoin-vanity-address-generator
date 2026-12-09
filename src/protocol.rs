@@ -181,16 +181,48 @@ pub fn decode_public(public: &Public) -> Option<[u16; N]> {
         .then_some(h)
 }
 
-pub fn encode_public(h: &[u16; N], public: &mut Public) {
+fn encode_public(h: &[u16; N], public: &mut Public) {
     public[0] = FN_DSA_LOGN_512 as u8;
     codec::modq_encode(h, &mut public[1..]).expect("h has N coefficients below q");
 }
 
 /// h <- x h mod (x^N + 1, q).
-pub fn times_x(h: &mut [u16; N]) {
+fn times_x(h: &mut [u16; N]) {
     let top = h[N - 1];
     h.copy_within(..N - 1, 1);
     h[0] = (Q - top) % Q;
+}
+
+/// Every x^k h, k < ROTATIONS, from four encodings. Coefficient i of x^s v is
+/// c[i - s], where c extends v with c[t + N] = -c[t], so x^s v is a window of
+/// the sequence v, -v, v. Four 14-bit coefficients fill 7 bytes, so with
+/// v = x^r h each x^(4m + r) h is a byte-aligned window of that encoding.
+pub struct Rotations([[u8; 3 * N * 7 / 4]; 4]);
+
+impl Rotations {
+    pub fn new() -> Self {
+        Self([[0; 3 * N * 7 / 4]; 4])
+    }
+
+    pub fn set(&mut self, h: &[u16; N]) {
+        let (mut v, mut c) = (*h, [0; 3 * N]);
+        for bytes in &mut self.0 {
+            c[..N].copy_from_slice(&v);
+            for (neg, &x) in c[N..2 * N].iter_mut().zip(&v) {
+                *neg = (Q - x) % Q;
+            }
+            c[2 * N..].copy_from_slice(&v);
+            codec::modq_encode(&c, bytes).expect("coefficients are below q");
+            times_x(&mut v);
+        }
+    }
+
+    /// Writes the public key x^k h.
+    pub fn encode(&self, k: usize, public: &mut Public) {
+        let (m, r) = (k / 4, k % 4);
+        public[0] = FN_DSA_LOGN_512 as u8;
+        public[1..].copy_from_slice(&self.0[r][7 * (N / 2 - m)..][..N * 7 / 4]);
+    }
 }
 
 /// Signs a fixed message in Tidecoin's strict Falcon-512 mode and checks the
@@ -361,8 +393,13 @@ mod tests {
         let mut h = start;
         let mut seen = std::collections::HashSet::new();
         let mut public = [0; VRFY_KEY_SIZE_512];
+        let mut windows = Rotations::new();
+        windows.set(&start);
+        let mut window = [0; VRFY_KEY_SIZE_512];
         for k in 0..ROTATIONS {
             encode_public(&h, &mut public);
+            windows.encode(k, &mut window);
+            assert_eq!(window, public, "window {k} differs from encoding x^{k} h");
             assert!(seen.insert(public), "rotation {k} repeats a public key");
             times_x(&mut h);
         }

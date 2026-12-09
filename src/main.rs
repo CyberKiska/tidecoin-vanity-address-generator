@@ -16,7 +16,7 @@ use clap::Parser;
 use output::Destination;
 use pattern::{MAX_EXPECTED_ATTEMPTS, Pattern};
 use preview::{Preview, Seed};
-use protocol::{Address, KeyPair, ROTATIONS, decode_public, encode_public, script_hash, times_x};
+use protocol::{Address, KeyPair, ROTATIONS, Rotations, decode_public, script_hash};
 use tide_fn_dsa_kgen::{FALCON_KEYGEN_SEED_SIZE, KeyPairGenerator512, VRFY_KEY_SIZE_512};
 use zeroize::Zeroizing;
 
@@ -50,20 +50,20 @@ fn worker(
     let mut generator = KeyPairGenerator512::default();
     let mut seed = Zeroizing::new([0; FALCON_KEYGEN_SEED_SIZE]);
     let (mut public, mut rotated) = ([0; VRFY_KEY_SIZE_512], [0; VRFY_KEY_SIZE_512]);
+    let mut rotations = Rotations::new();
     while !stop.load(Relaxed) {
         preview.next(&mut fresh, &mut seed, &mut public)?;
         // Each seed's key yields ROTATIONS keys (f, x^k g); see KeyPair::rotated.
-        let mut h = decode_public(&public).expect("the preview encodes a valid h");
+        rotations.set(&decode_public(&public).expect("the preview encodes a valid h"));
         let mut k = 0;
         let hit = loop {
             if k == ROTATIONS || stop.load(Relaxed) {
                 break None;
             }
-            encode_public(&h, &mut rotated);
+            rotations.encode(k, &mut rotated);
             if let Some(addr) = pattern.candidate(&script_hash(&rotated)) {
                 break Some(addr);
             }
-            times_x(&mut h);
             k += 1;
         };
         // One shared counter update per seed keeps workers off its cache line.
