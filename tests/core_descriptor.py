@@ -13,8 +13,8 @@ import subprocess
 import tempfile
 
 
-CORE_REVISION = "ffed4e92e60ff2de30361648a71cba64531f9077"
-CORE_VERSION = "v1.0.0rc3"
+CORE_REVISION = "aa8248c386e4bbc82fc7012d60d6f7b0927cffbf"
+CORE_VERSION = "v1.0.0"
 # src/kernel/chainparams.cpp at CORE_REVISION.
 MAINNET_WIF = 125
 MAINNET_P2SH = 65
