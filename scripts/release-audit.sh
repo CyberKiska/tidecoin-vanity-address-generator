@@ -2,7 +2,7 @@
 set -euo pipefail
 
 version=0.19.5
-revision=b9b8a3c2cb1f2a3c76ab17a551193568c9f8b7a4
+revision=94bf588e60c2b4779286058de56a44d65725d6ec
 url=https://github.com/RustSec/advisory-db
 if [[ ${1:-} == --version ]]; then
     printf '%s\n' "$version"
