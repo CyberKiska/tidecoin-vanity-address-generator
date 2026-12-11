@@ -13,8 +13,8 @@ import subprocess
 import tempfile
 
 
-CORE_REVISION = "aa8248c386e4bbc82fc7012d60d6f7b0927cffbf"
-CORE_VERSION = "v1.0.0"
+CORE_REVISION = "e4d42b37913c7cfc89e507130724e90dff466328"
+CORE_VERSION = "v1.0.1"
 # src/kernel/chainparams.cpp at CORE_REVISION.
 MAINNET_WIF = 125
 MAINNET_P2SH = 65
@@ -100,11 +100,12 @@ def core_binary(command, kind, option, root):
 
 
 class Node:
-    def __init__(self, daemon, cli, datadir, chain):
+    def __init__(self, daemon, cli, datadir, chain, *, strict=False):
         self.daemon = daemon
         self.cli = cli
         self.chain = chain
         self.options = ["-noconf", f"-datadir={datadir}", f"-chain={chain}"]
+        self.strict = strict
         self.process = None
         self.port = None
         datadir.mkdir(mode=0o700)
@@ -128,10 +129,12 @@ class Node:
                 self.port = sock.getsockname()[1]
         except OSError:
             raise MissingPrerequisite("Cannot allocate a local IPv4 loopback RPC port") from None
-        mode = ["-disablewallet=1"] if self.chain == "main" else ["-auxpowactivationheight=never"]
+        # The activation height selects the Falcon verification rules.
+        height = "1" if self.strict else "never"
+        mode = "-disablewallet=1" if self.chain == "main" else f"-auxpowactivationheight={height}"
         self.process = subprocess.Popen(
             [
-                self.daemon, *self.options, *mode,
+                self.daemon, *self.options, mode,
                 "-server=1", f"-rpcport={self.port}", "-rpcbind=127.0.0.1",
                 "-rpcallowip=127.0.0.1", "-networkactive=0", "-listen=0",
                 "-connect=0", "-dnsseed=0", "-fixedseeds=0",
@@ -330,7 +333,7 @@ def run(options, results):
             node.stop()
         del wif
 
-        with Node(daemon, cli, root / "regtest", "regtest") as node:
+        with Node(daemon, cli, root / "regtest", "regtest", strict=options.strict) as node:
             with stage(results, STAGES[3]):
                 node.start()
                 address = import_export(node, payload, script_hash, redeem_script, output_script)
@@ -363,11 +366,14 @@ def main():
     parser.add_argument("--miner", required=True, type=Path)
     parser.add_argument("--daemon", default="tidecoind")
     parser.add_argument("--cli", default="tidecoin-cli")
-    # A longer prefix makes the miner export a rotated key: rotation 0 of a
-    # seed matches "TDe" with probability below 0.1%.
+    # A selective prefix makes a nonzero rotation likely. The worker unit
+    # tests explicitly exercise all four lanes and the final rotation.
     parser.add_argument("--prefix", default="TDe")
+    parser.add_argument("--strict", action="store_true",
+                        help="Activate strict signature verification at regtest height 1")
     options = parser.parse_args()
     print(f"Core reference {CORE_VERSION} ({CORE_REVISION})", flush=True)
+    print("Regtest signature rules", "strict" if options.strict else "pre-activation", flush=True)
     results = dict.fromkeys(STAGES, "NOT RUN")
     try:
         run(options, results)
