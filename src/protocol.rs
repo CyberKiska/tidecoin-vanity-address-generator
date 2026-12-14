@@ -249,13 +249,13 @@ fn sign_and_verify(secret: &[u8], public: &Public) -> io::Result<()> {
 
 /// SHAKE256 over 32 bytes from the OS, for the self-test signature's nonce
 /// and sampler. The signature is discarded.
-struct ShakeRng(SHAKE256);
+struct ShakeRng(Zeroizing<SHAKE256>);
 
 impl ShakeRng {
     fn new() -> io::Result<Self> {
         let mut seed = Zeroizing::new([0; 32]);
         getrandom::fill(&mut *seed).map_err(io::Error::other)?;
-        let mut shake = SHAKE256::new();
+        let mut shake = Zeroizing::new(SHAKE256::new());
         shake
             .inject(&*seed)
             .map_err(|e| io::Error::other(e.to_string()))?;
