@@ -32,7 +32,7 @@ SOURCE_FILES = (
     ".github/workflows/release.yml", ".github/workflows/native-tests.yml",
     ".github/scripts/core-wallet.sh", ".github/scripts/windows-file-access.ps1",
     "src/main.rs", "src/keccak2.rs", "src/output.rs", "src/output/file_access_tests.rs",
-    "src/pattern.rs", "src/preview.rs", "src/protocol.rs", "tests/cli.rs",
+    "src/pattern.rs", "src/preview.rs", "src/protocol.rs", "src/ripemd4.rs", "tests/cli.rs",
     "tests/core_descriptor.py", "tests/data/COPYING", "tests/data/core-legacy-falcon512.txt",
     f"licenses/musl-{MUSL}/COPYRIGHT",
 )

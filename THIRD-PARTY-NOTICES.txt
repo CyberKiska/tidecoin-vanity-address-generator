@@ -1,5 +1,11 @@
 TDC Vanity third-party notices
 
+The RIPEMD-160 schedule in src/ripemd4.rs is adapted from RustCrypto
+ripemd 0.2.0 (src/c160.rs) for four fixed-size inputs. It is distributed
+under the MIT license printed below.
+
+Copyright (c) 2021-2026 The RustCrypto Project Developers
+
 The ARMv8 SHA3 assembly in src/keccak2.rs is adapted from the armv8.rs
 implementation in RustCrypto keccak 0.1.6. TDC Vanity changes the loads and
 stores to use both lanes of each vector register. RustCrypto credits the

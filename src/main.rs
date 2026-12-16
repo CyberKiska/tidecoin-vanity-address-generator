@@ -3,6 +3,7 @@ mod output;
 mod pattern;
 mod preview;
 mod protocol;
+mod ripemd4;
 
 use std::io::{self, Write};
 use std::num::NonZeroUsize;
@@ -16,7 +17,7 @@ use clap::Parser;
 use output::Destination;
 use pattern::{MAX_EXPECTED_ATTEMPTS, Pattern};
 use preview::{Preview, Seed};
-use protocol::{Address, KeyPair, ROTATIONS, Rotations, decode_public, script_hash};
+use protocol::{Address, KeyPair, ROTATIONS, Rotations, decode_public};
 use tide_fn_dsa_kgen::{FALCON_KEYGEN_SEED_SIZE, KeyPairGenerator512, VRFY_KEY_SIZE_512};
 use zeroize::Zeroizing;
 
@@ -49,22 +50,25 @@ fn worker(
     let mut preview = Preview::new();
     let mut generator = KeyPairGenerator512::default();
     let mut seed = Zeroizing::new([0; FALCON_KEYGEN_SEED_SIZE]);
-    let (mut public, mut rotated) = ([0; VRFY_KEY_SIZE_512], [0; VRFY_KEY_SIZE_512]);
+    let mut public = [0; VRFY_KEY_SIZE_512];
     let mut rotations = Rotations::new();
     while !stop.load(Relaxed) {
         preview.next(&mut fresh, &mut seed, &mut public)?;
         // Each seed's key yields ROTATIONS keys (f, x^k g); see KeyPair::rotated.
         rotations.set(&decode_public(&public).expect("the preview encodes a valid h"));
         let mut k = 0;
-        let hit = loop {
+        let hit = 'batches: loop {
             if k == ROTATIONS || stop.load(Relaxed) {
                 break None;
             }
-            rotations.encode(k, &mut rotated);
-            if let Some(addr) = pattern.candidate(&script_hash(&rotated)) {
-                break Some(addr);
+            // Hash four at once, but preserve the first match and count only
+            // the addresses actually tested, even on a partial final batch.
+            for hash in rotations.script_hashes(k) {
+                if let Some(addr) = pattern.candidate(&hash) {
+                    break 'batches Some(addr);
+                }
+                k += 1;
             }
-            k += 1;
         };
         // One shared counter update per seed keeps workers off its cache line.
         candidates.fetch_add(k as u64 + hit.is_some() as u64, Relaxed);
@@ -193,6 +197,7 @@ fn run(args: Args) -> io::Result<()> {
         ));
     }
     let dest = Destination::check(&args.out)?;
+    protocol::check_batch_hashing()?;
     let workers = args
         .workers
         .map_or_else(thread::available_parallelism, Ok)?
@@ -225,7 +230,7 @@ fn main() -> std::process::ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use protocol::address;
+    use protocol::{address, script_hash};
     use sha2::{Digest, Sha256, Sha384};
 
     #[test]
@@ -283,29 +288,55 @@ mod tests {
         );
         assert_eq!(found_address, expected_address);
         assert_eq!(found.public(), expected.public());
-        assert!(previews.load(Relaxed) > 1);
+        // Every lane matches "T". Both rejected bases must be discarded in
+        // full, and only lane zero of the confirmed base should be counted.
+        assert_eq!(previews.load(Relaxed), 3);
     }
 
     #[test]
-    fn worker_returns_the_rotation_whose_address_matches() {
+    fn worker_returns_the_matching_lane_and_counts_through_the_hit() {
         // Core vector seed 0, whose preview equals full keygen.
         let seed = [0; FALCON_KEYGEN_SEED_SIZE];
         let mut generator = KeyPairGenerator512::default();
         let base = KeyPair::from_seed(&mut generator, &seed).unwrap();
-        let target = base.rotated(700).unwrap();
-        let wanted = address(&script_hash(target.public()));
-        let pattern = Pattern::new(std::str::from_utf8(&wanted).unwrap(), "").unwrap();
+        for k in [700, 701, 702, 703, ROTATIONS - 1] {
+            let target = base.rotated(k).unwrap();
+            let wanted = address(&script_hash(target.public()));
+            let text = std::str::from_utf8(&wanted).unwrap();
+            let pattern = if k == 700 {
+                Pattern::new(text, "").unwrap()
+            } else {
+                Pattern::new(&text[..12], &text[28..]).unwrap()
+            };
+            let candidates = AtomicU64::new(0);
+            let mut seeds = [seed; 2].into_iter();
+            let (found_address, found) =
+                worker(&pattern, &AtomicBool::new(false), &candidates, |s| {
+                    *s = seeds.next().expect("worker skipped the matching lane");
+                    Ok(())
+                })
+                .unwrap()
+                .expect("the first seed matches");
+            assert_eq!(found_address, wanted);
+            assert_eq!(found.public(), target.public());
+            found.verified_wif(&found_address).unwrap();
+            assert_eq!(candidates.load(Relaxed), (k + 1) as u64);
+        }
+    }
+
+    #[test]
+    fn cancelled_worker_never_publishes_a_batch() {
+        let pattern = Pattern::new("T", "").unwrap();
+        let stop = AtomicBool::new(false);
         let candidates = AtomicU64::new(0);
-        let (found_address, found) = worker(&pattern, &AtomicBool::new(false), &candidates, |s| {
-            *s = seed;
+        let hit = worker(&pattern, &stop, &candidates, |seed| {
+            stop.store(true, Relaxed);
+            seed.fill(0);
             Ok(())
         })
-        .unwrap()
-        .expect("rotation 700 of the first seed matches");
-        assert_eq!(found_address, wanted);
-        assert_eq!(found.public(), target.public());
-        found.verified_wif(&found_address).unwrap();
-        assert_eq!(candidates.load(Relaxed), 701);
+        .unwrap();
+        assert!(hit.is_none());
+        assert_eq!(candidates.load(Relaxed), 0);
     }
 
     #[cfg(unix)]

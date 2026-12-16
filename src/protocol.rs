@@ -14,6 +14,8 @@ use tide_fn_dsa_sign::{SIGNATURE_SIZE_512, SigningKey, SigningKey512};
 use tide_fn_dsa_vrfy::{VerifyingKey, VerifyingKey512};
 use zeroize::Zeroizing;
 
+use crate::ripemd4;
+
 pub const ADDRESS_LEN: usize = 34;
 const SCRIPT_VERSION: u8 = 65;
 const WIF_VERSION: u8 = 125;
@@ -22,6 +24,7 @@ const N: usize = 1 << FN_DSA_LOGN_512;
 const Q: u16 = 12289;
 /// Candidate keys per seed: x^(2N) = 1 in Z[x]/(x^N + 1).
 pub const ROTATIONS: usize = 2 * N;
+const _: () = assert!(ROTATIONS.is_multiple_of(ripemd4::LANES));
 pub type ScriptHash = [u8; 20];
 pub type Address = [u8; ADDRESS_LEN];
 pub type Public = [u8; VRFY_KEY_SIZE_512];
@@ -218,11 +221,49 @@ impl Rotations {
     }
 
     /// Writes the public key x^k h.
-    pub fn encode(&self, k: usize, public: &mut Public) {
+    fn encode(&self, k: usize, public: &mut Public) {
         let (m, r) = (k / 4, k % 4);
         public[0] = FN_DSA_LOGN_512 as u8;
         public[1..].copy_from_slice(&self.0[r][7 * (N / 2 - m)..][..N * 7 / 4]);
     }
+
+    /// Two HASH160 operations on consecutive rotations, in ascending order.
+    /// Only the 32-byte SHA-256 outputs go through the four-way backend.
+    pub fn script_hashes(&self, start: usize) -> [ScriptHash; ripemd4::LANES] {
+        debug_assert!(start <= ROTATIONS - ripemd4::LANES);
+        let mut public = [0; VRFY_KEY_SIZE_512];
+        let keys = std::array::from_fn(|lane| {
+            self.encode(start + lane, &mut public);
+            Sha256::new()
+                .chain_update([SCHEME])
+                .chain_update(public)
+                .finalize()
+                .into()
+        });
+        let scripts = ripemd4::digest(&keys).map(|id| {
+            let mut redeem = [0; 22];
+            redeem[1] = 20;
+            redeem[2..].copy_from_slice(&id);
+            Sha256::digest(redeem).into()
+        });
+        ripemd4::digest(&scripts)
+    }
+}
+
+/// Detect a broken or misordered search backend before it can miss matches.
+/// Use four distinct, public test inputs. Export also checks the winning
+/// address independently through the original single-key implementation.
+pub fn check_batch_hashing() -> io::Result<()> {
+    let mut rotations = Rotations::new();
+    rotations.set(&std::array::from_fn(|i| i as u16));
+    let mut key = [0; VRFY_KEY_SIZE_512];
+    for (k, hash) in rotations.script_hashes(0).iter().enumerate() {
+        rotations.encode(k, &mut key);
+        if script_hash(&key) != *hash {
+            return Err(io::Error::other("four-way script hash self-test failed"));
+        }
+    }
+    Ok(())
 }
 
 /// Signs a fixed message in Tidecoin's strict Falcon-512 mode and checks the
@@ -412,6 +453,90 @@ mod tests {
     }
 
     #[test]
+    fn batches_match_single_key_hashes() {
+        check_batch_hashing().unwrap();
+        let mut windows = Rotations::new();
+        // Include zeros (which must negate to zero), q-1 and wrap boundaries.
+        let mut h = std::array::from_fn(|i| match i % 3 {
+            0 => 0,
+            1 => Q - 1,
+            _ => i as u16,
+        });
+        windows.set(&h);
+        let mut public = [0; VRFY_KEY_SIZE_512];
+        for start in (0..ROTATIONS).step_by(ripemd4::LANES) {
+            for hash in windows.script_hashes(start) {
+                encode_public(&h, &mut public);
+                assert_eq!(hash, script_hash(&public));
+                times_x(&mut h);
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "release-mode differential check of 65,536 script hashes"]
+    fn batch_hash_corpus() {
+        let mut generator = KeyPairGenerator512::default();
+        let mut windows = Rotations::new();
+        let mut public = [0; VRFY_KEY_SIZE_512];
+        let mut digest = Sha256::new();
+        for byte in 0..64 {
+            let pair =
+                KeyPair::from_seed(&mut generator, &[byte; FALCON_KEYGEN_SEED_SIZE]).unwrap();
+            windows.set(&decode_public(pair.public()).unwrap());
+            for start in (0..ROTATIONS).step_by(ripemd4::LANES) {
+                for (lane, hash) in windows.script_hashes(start).iter().enumerate() {
+                    windows.encode(start + lane, &mut public);
+                    assert_eq!(*hash, script_hash(&public));
+                    digest.update(hash);
+                }
+            }
+        }
+        // SHA-256 of the v0.2.0 reference hashes in seed and rotation order.
+        assert_eq!(
+            hex::encode(digest.finalize()),
+            "2718f15e2bf814b0bd38846665ddf1ab061f5bc680a86be584173d76d6ba704d"
+        );
+    }
+
+    #[test]
+    #[ignore = "release-mode signing and WIF round trips for 2,048 rotations"]
+    fn every_batch_lane_exports_the_expected_spending_key() {
+        let mut generator = KeyPairGenerator512::default();
+        let mut windows = Rotations::new();
+        let mut digest = Sha256::new();
+        const SEPARATOR: usize = 1 + SIGN_KEY_SIZE_512;
+        const BODY: usize = SEPARATOR + 1 + VRFY_KEY_SIZE_512;
+        let mut decoded = Zeroizing::new([0; BODY + 4]);
+        for byte in [0, 1] {
+            let base =
+                KeyPair::from_seed(&mut generator, &[byte; FALCON_KEYGEN_SEED_SIZE]).unwrap();
+            windows.set(&decode_public(base.public()).unwrap());
+            for start in (0..ROTATIONS).step_by(ripemd4::LANES) {
+                for (lane, hash) in windows.script_hashes(start).iter().enumerate() {
+                    let pair = base.rotated(start + lane).unwrap();
+                    let addr = address(hash);
+                    let wif = pair.verified_wif(&addr).unwrap();
+                    let n = bs58::decode(&wif[..])
+                        .with_check(Some(WIF_VERSION))
+                        .onto(&mut decoded[..])
+                        .unwrap();
+                    assert_eq!(n, BODY);
+                    assert!(decoded[1..SEPARATOR] == pair.secret[..]);
+                    assert_eq!(decoded[SEPARATOR], 1);
+                    assert_eq!(&decoded[SEPARATOR + 1..BODY], pair.public());
+                    digest.update(addr);
+                }
+            }
+        }
+        // v0.2.0, concatenated Base58 addresses in seed and rotation order.
+        assert_eq!(
+            hex::encode(digest.finalize()),
+            "fc183d092db80dd43a5edb18c79034370349d050e2f868f780ac468bf59119ed"
+        );
+    }
+
+    #[test]
     fn rotated_keys_are_valid_exportable_pairs() {
         let mut generator = KeyPairGenerator512::default();
         for byte in [0, 1, 2, 9] {
@@ -473,6 +598,9 @@ mod tests {
             pair.verified_wif(&addr).unwrap().as_slice(),
             f.next().unwrap().as_bytes()
         );
+        let mut wrong_address = addr;
+        wrong_address[1] ^= 1;
+        assert!(pair.verified_wif(&wrong_address).is_err());
         pair.public[20] ^= 1;
         assert!(
             pair.verified_wif(&address(&script_hash(&pair.public)))
