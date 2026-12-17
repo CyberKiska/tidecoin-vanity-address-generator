@@ -1,0 +1,16 @@
+round,backend,hashes_per_second
+1,RustCrypto,4893493
+1,scalar,12626728
+1,neon,14153247
+2,RustCrypto,4964167
+2,scalar,12738286
+2,neon,14199133
+3,RustCrypto,4984081
+3,scalar,12789039
+3,neon,14223470
+4,RustCrypto,4997642
+4,scalar,12801277
+4,neon,14251968
+5,RustCrypto,4884359
+5,scalar,12770305
+5,neon,14286233
