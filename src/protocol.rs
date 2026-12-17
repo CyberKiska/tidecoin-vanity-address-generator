@@ -16,6 +16,14 @@ use zeroize::Zeroizing;
 
 use crate::ripemd4;
 
+#[cfg(all(
+    target_arch = "aarch64",
+    target_endian = "little",
+    feature = "arm-sha2",
+    not(feature = "portable")
+))]
+mod arm_sha2;
+
 pub const ADDRESS_LEN: usize = 34;
 const SCRIPT_VERSION: u8 = 65;
 const WIF_VERSION: u8 = 125;
@@ -28,6 +36,9 @@ const _: () = assert!(ROTATIONS.is_multiple_of(ripemd4::LANES));
 pub type ScriptHash = [u8; 20];
 pub type Address = [u8; ADDRESS_LEN];
 pub type Public = [u8; VRFY_KEY_SIZE_512];
+const KEY_HEADER: [u8; 2] = [SCHEME, FN_DSA_LOGN_512 as u8];
+type Body = [u8; VRFY_KEY_SIZE_512 - 1];
+const _: () = assert!(size_of::<Body>() == 896);
 
 pub struct KeyPair {
     // Keep one allocation at a stable address even when transferring a winning pair.
@@ -220,23 +231,39 @@ impl Rotations {
         }
     }
 
-    /// Writes the public key x^k h.
+    fn body(&self, k: usize) -> &Body {
+        let offset = 7 * (N / 2 - k / 4);
+        self.0[k % 4][offset..]
+            .first_chunk()
+            .expect("a complete rotation window")
+    }
+
+    #[cfg(test)]
     fn encode(&self, k: usize, public: &mut Public) {
-        let (m, r) = (k / 4, k % 4);
         public[0] = FN_DSA_LOGN_512 as u8;
-        public[1..].copy_from_slice(&self.0[r][7 * (N / 2 - m)..][..N * 7 / 4]);
+        public[1..].copy_from_slice(self.body(k));
     }
 
     /// Two HASH160 operations on consecutive rotations, in ascending order.
-    /// Only the 32-byte SHA-256 outputs go through the four-way backend.
     pub fn script_hashes(&self, start: usize) -> [ScriptHash; ripemd4::LANES] {
         debug_assert!(start <= ROTATIONS - ripemd4::LANES);
-        let mut public = [0; VRFY_KEY_SIZE_512];
-        let keys = std::array::from_fn(|lane| {
-            self.encode(start + lane, &mut public);
+        let bodies = std::array::from_fn(|lane| self.body(start + lane));
+
+        #[cfg(all(
+            target_arch = "aarch64",
+            target_endian = "little",
+            feature = "arm-sha2",
+            not(feature = "portable")
+        ))]
+        if std::arch::is_aarch64_feature_detected!("sha2") {
+            // SAFETY: FEAT_SHA256 was just detected.
+            return unsafe { arm_sha2::script_hashes(bodies) };
+        }
+
+        let keys = bodies.map(|body| {
             Sha256::new()
-                .chain_update([SCHEME])
-                .chain_update(public)
+                .chain_update(KEY_HEADER)
+                .chain_update(body)
                 .finalize()
                 .into()
         });
@@ -250,17 +277,26 @@ impl Rotations {
     }
 }
 
-/// Detect a broken or misordered search backend before it can miss matches.
-/// Use four distinct, public test inputs. Export also checks the winning
-/// address independently through the original single-key implementation.
+/// Check the first and last batches against single-key hashing. Construct
+/// the reference keys by multiplying by x, independent of the packed windows.
 pub fn check_batch_hashing() -> io::Result<()> {
     let mut rotations = Rotations::new();
-    rotations.set(&std::array::from_fn(|i| i as u16));
+    let mut h = std::array::from_fn(|i| i as u16);
+    rotations.set(&h);
     let mut key = [0; VRFY_KEY_SIZE_512];
-    for (k, hash) in rotations.script_hashes(0).iter().enumerate() {
-        rotations.encode(k, &mut key);
-        if script_hash(&key) != *hash {
-            return Err(io::Error::other("four-way script hash self-test failed"));
+    let mut offset = 0;
+    for start in [0, ROTATIONS - ripemd4::LANES] {
+        while offset < start {
+            times_x(&mut h);
+            offset += 1;
+        }
+        for hash in rotations.script_hashes(start) {
+            encode_public(&h, &mut key);
+            if script_hash(&key) != hash {
+                return Err(io::Error::other("four-way script hash self-test failed"));
+            }
+            times_x(&mut h);
+            offset += 1;
         }
     }
     Ok(())
