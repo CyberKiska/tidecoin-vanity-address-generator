@@ -339,6 +339,43 @@ mod tests {
         assert_eq!(candidates.load(Relaxed), 0);
     }
 
+    /// Use a public fixture from v0.2.0. The same accepted key must be the
+    /// first hit for all three filters, in lane 1 of the final batch. Never
+    /// allow a deterministic seed source outside the unit tests.
+    #[test]
+    #[ignore = "release-mode fixed-work search through verified WIF encoding"]
+    fn fixed_work_search() {
+        const EXPECTED: &str = "TQVGhH8DVa8mjE9J26E7hJB2ut3waJ2Zzp";
+        const TRIALS: u64 = 1_048_574; // 1,023 complete families, then k = 1,021
+        for (name, prefix, suffix) in [
+            ("prefix", &EXPECTED[..10], ""),
+            ("suffix", "", &EXPECTED[25..]),
+            ("mixed", &EXPECTED[..5], &EXPECTED[29..]),
+        ] {
+            let pattern = Pattern::new(prefix, suffix).unwrap();
+            let candidates = AtomicU64::new(0);
+            let mut index = 0u64;
+            let start = Instant::now();
+            let (address, key) = worker(&pattern, &AtomicBool::new(false), &candidates, |seed| {
+                assert!(index < 1_026, "search missed the fixture");
+                seed.copy_from_slice(&Sha384::digest(index.to_le_bytes()));
+                index += 1;
+                Ok(())
+            })
+            .unwrap()
+            .unwrap();
+            key.verified_wif(&address).unwrap();
+            let elapsed = start.elapsed().as_secs_f64();
+            assert_eq!(candidates.load(Relaxed), TRIALS);
+            assert_eq!(address, EXPECTED.as_bytes());
+            assert_eq!(
+                hex::encode(Sha256::digest(key.public())),
+                "d120c022ab5b06c9d98e2907f04a64c8c5a15f8b720993ff932a8b477397f74c"
+            );
+            println!("{name}: {TRIALS} trials through export in {elapsed:.6} s");
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     fn hardening_disables_core_dumps() {

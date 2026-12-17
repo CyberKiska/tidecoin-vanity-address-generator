@@ -1,29 +1,83 @@
-# Four-way RIPEMD-160 verification
+# Reproducing a performance comparison
 
-These measurements cover a local change to [v0.2.0](https://github.com/CyberKiska/tidecoin-vanity-address-generator/commit/ed9f03ef23befc07463acfd78a2c156f43b0b094) on 17 December 2026. The published release and Git tag were left intact. See [search performance](../README.md#search-performance) for the results and [verification](../README.md#verification) for the test commands.
+Use the same computer, compiler, dependencies and power settings for each pair.
+Keep the machine free of other CPU-intensive work. Record OS and CPU, Rust and
+LLVM versions, build flags, executable digests and sample order. The [earlier
+four-way RIPEMD-160 study](ripemd4.md) includes the original five-second CLI
+measurements and separate digest timings.
 
-## Measurements
+## Complete searches
 
-The test host was an eight-core Apple M1 running macOS 27.2.1. Local builds used Rust 1.100.1 and the locked release profile with thin LTO and one codegen unit. No target CPU or fast-math flags were added. Each of the following files contains only numeric measurements and public test parameters.
+Run from a local checkout. Each process uses fresh OS entropy. Benchmarks
+generate **disposable plaintext spending keys** under private temporary
+directories. Choose trusted local storage, keep it out of backups, and never
+fund a test address. Do not log the child streams. The script records counts
+and timings, checks the exported address and Unix mode and removes the file.
+An interrupted run can leave a temporary directory behind.
 
-- [CLI samples](ripemd4-m1.csv) record the first progress report of each process, in execution order. Each round shuffled the four builds, two patterns and two worker counts together using Python's `random.Random(20261217)`. This randomness controls benchmark order only. The miner uses its usual OS entropy. The process was stopped after recording the candidate count and rate in candidates/s. No trial produced a key file.
-- [Digest samples](ripemd4-m1-digest.csv) cover five single-thread runs of the ignored `ripemd4::tests::digest_benchmark` test. Each backend hashes the same one million 32-byte inputs using a compiler optimization barrier. The test checks all outputs against RustCrypto before timing. The dispatch path used NEON on this host. Disassembly confirmed four-lane additions and vector shifts. The scalar build used ordinary integer instructions in the compression routine.
+```sh
+set -eu
+work=$(mktemp -d)
+export TMPDIR="$work"
+for tag in v0.2.0 v0.2.1; do
+    mkdir "$work/$tag-src"
+    git archive "$tag" | tar -x -C "$work/$tag-src"
+    (cd "$work/$tag-src" && cargo build --release --locked --offline)
+    cp "$work/$tag-src/target/release/tdc-vanity" "$work/$tag"
+done
+python3 benchmarks/cli.py "$work/v0.2.0" "$work/v0.2.1" --rounds 16 > "$work/complete.csv"
+python3 benchmarks/compare.py "$work/complete.csv" v0.2.0 v0.2.1
+```
 
-| CLI label | Build | Executable SHA-256 |
-| --- | --- | --- |
-| published | [Published v0.2.0](https://github.com/CyberKiska/tidecoin-vanity-address-generator/releases/tag/v0.2.0), macOS arm64 | `45ad15f33205c3df678a417de14aad2d58d4f45f6bbd66c86c41f2b9b9c55848` |
-| tag | Clean v0.2.0 source, default features | `3a8d17281c3daa6b63dc35bd860ab2f586cde74b23429e4845ee2121e0e74985` |
-| scalar | Changed source, `--no-default-features --features arm-sha3` | `ba07e35fa856f26cec634c0b6fa7af113395b3dad3afe773d37df9cd5a19816d` |
-| neon | Changed source, default features | `2e3a2a9afaf0739f06814db11ee048155eef04658b67e2e1d699da4bced97eda` |
+The POSIX example assumes the locked crates are already cached. The Python
+scripts also accept separately built binaries, including Windows executables.
+Use different file names. Run one benchmark at a time. The order seed controls
+only the shuffle of workloads and adjacent processes within each round.
 
-These checksums identify the measured files. Paths, compilers, and macOS signing metadata can affect locally rebuilt files. The portable configuration also disables the accelerated SHA backends in the test command, so it was tested for correctness separately from the timing comparison.
+| Workload | Prefix | Postfix | Estimated trials per hit |
+| --- | --- | --- | ---: |
+| Prefix | `TDe12` | | 4.55 million |
+| Suffix | | `1234` | 11.32 million |
+| Mixed | `TDe` | `12` | 4.55 million |
+| Easy | `T` | | 1 |
 
-## Internal checks
+Time starts before spawning the process and ends on exit. It includes startup,
+OS randomness, previews, matching, solver retries, verification, WIF encoding,
+file and directory sync where supported, and worker shutdown. Trial counts are
+the miner's final counts across all workers. Related candidates from a
+rejected preview can contribute to the count. The rate measures search work
+through a completed export, not independent wallet keys per second.
 
-- All three configurations passed 30 unit and 9 CLI tests in release mode. The default and portable CI jobs include the long checks. Each compares 65,536 script hashes with the reference implementation. For each of two base seeds, the suite exports, signs, verifies and decodes the WIF at all 1,024 offsets. The expected digests came from the original single-key path.
-- An additional test-only comparison used the locked key generator's `pqclean-ref` C implementation. For 2,048 previews from SHA-384 of consecutive little-endian 64-bit counters starting at zero, both full generators returned identical public and private bytes for each submitted seed. All integer NTRU checks passed. The SHA-256 digest of the ordered full public keys was `edf5133aea9da57ccc669244c9ea1aa85c2ee35c3cf5cc56df73465a524d77c4`. In 34 cases the preview differed from full generation. Search discards a mismatching family. The C comparison was confined to a temporary test build.
-- [Core 1.0.1](https://github.com/tidecoin/tidecoin/releases/tag/v1.0.1) passed eight wallet runs. Default, scalar, portable and an assertion-only default build requiring an offset of at least four each ran under both signature-rule settings. The unmodified WIF reproduced the mainnet address offline. Only the network byte and checksum changed for regtest. The reloaded wallet signed a spend of the expected script, and the node admitted and confirmed that transaction.
-- Formatting, Clippy, Rust 1.88 type checking, and checks for x86-64 and AArch64 on Windows MSVC, Linux GNU and Linux musl passed. Native execution was macOS arm64 only. An offline build from the 3,025-entry source ZIP assembled using the release helper's allowlist and vendored crates passed the script-hash corpus. This was a local rebuild with Rust 1.100.1. The release workflow pins 1.100.0.
-- The dependency lockfile was unchanged. Cargo-deny 0.19.5 reported no advisories using [RustSec on 16 December](https://github.com/RustSec/advisory-db/tree/6ec1da012ca7d3ca50dbd106194d42cbf6d84f3b). The owner mode, inherited ACL and ownership-disabled volume checks passed. Switching to the optional second Unix identity was unavailable.
+An individual match can take much longer or less time than average. For each
+selective pattern we divide total trials by total wall time across all rounds.
+We give the three workloads equal weight using the geometric mean of the
+candidate-to-baseline rate ratios. The interval resamples whole paired rounds
+5,000 times and reports the middle 95% of those estimates. It describes
+variation in this run. It cannot account for differences between machines,
+thermal trends or changes in workload. Easy searches report median wall time
+separately because workers race to complete a nearly immediate hit.
 
-The batch routine processes public-key and script digests. Export uses the original RustCrypto path and derives the public key from the secret. This detects a mismatched winner. A startup check exercises all lanes before search, but cannot rule out every missed match or hardware fault. The [rotation review](../README.md#search-and-key-handling) separates the algebra and observed interoperability from the unresolved distribution and side-channel questions.
+## Independent checks
+
+```sh
+python3 benchmarks/cli.py "$work/v0.2.0" "$work/v0.2.1" --reports 2 --rounds 6 > "$work/steady.csv"
+python3 benchmarks/compare.py "$work/steady.csv" v0.2.0 v0.2.1
+python3 benchmarks/cli.py "$work/v0.2.0" "$work/v0.2.1" --cases easy --workers 1 8 --rounds 48 > "$work/easy.csv"
+python3 benchmarks/compare.py "$work/easy.csv" v0.2.0 v0.2.1
+cargo test --release --locked --bin tdc-vanity fixed_work_search -- --ignored --nocapture --test-threads=1
+```
+
+- With `--reports N` on POSIX the script stops a long search after N five-second
+  intervals. Prefix `TDe1234567`, suffix `123456789` and combined
+  `TDe12` / `12345` exercise the search loop without a successful export.
+  The comparison uses wall time through the last progress line. The CSV also
+  keeps the miner's own cumulative rate. Use `--workers 1` to isolate a single
+  worker. A single worker can still migrate between cores.
+- The ignored Rust test searches the same public sequence to trial 1,048,574
+  for all three patterns. It checks the first hit, count, address, public-key
+  digest and verified WIF path. It excludes process startup, file I/O and the
+  production seed source. The fixture comes from v0.2.0 and is only available
+  under `cfg(test)`.
+- The [correctness suite](../README.md#verification) and both Core wallet
+  checks exercise export separately. A faster digest or a shorter random
+  search alone does not qualify a build for a performance tag.
