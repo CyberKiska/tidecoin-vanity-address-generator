@@ -34,6 +34,10 @@ SOURCE_FILES = (
     "src/main.rs", "src/keccak2.rs", "src/output.rs", "src/output/file_access_tests.rs",
     "src/pattern.rs", "src/preview.rs", "src/protocol.rs", "src/ripemd4.rs", "tests/cli.rs",
     "tests/core_descriptor.py", "tests/data/COPYING", "tests/data/core-legacy-falcon512.txt",
+    "benchmarks/README.md", "benchmarks/cli.py", "benchmarks/compare.py",
+    "benchmarks/ripemd4.md", "benchmarks/ripemd4-m1.csv", "benchmarks/ripemd4-m1-digest.csv",
+    "benchmarks/m1/README.md", "benchmarks/m1/v0.2.1-complete.csv",
+    "benchmarks/m1/v0.2.1-steady.csv", "benchmarks/m1/v0.2.1-easy.csv",
     f"licenses/musl-{MUSL}/COPYRIGHT",
 )
 RUST_NOTICES = (

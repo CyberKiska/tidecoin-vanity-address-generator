@@ -66,6 +66,12 @@ Unix file creation requests mode `0600` subject to the process umask. The miner 
 
 ## Search performance
 
+The [paired CLI benchmark](benchmarks/README.md) times complete searches,
+including verification and the durable file write. The [M1 results](benchmarks/m1/README.md)
+separate that measurement from sustained search speed and easy-match latency.
+
+### Initial four-way hashing study
+
 Median address trials per second on an eight-core Apple M1, macOS 27.2.1, 17 December 2026. The first column of rates uses the [published v0.2.0 binary](https://github.com/CyberKiska/tidecoin-vanity-address-generator/releases/tag/v0.2.0). The next three use Rust 1.100.1 with the same locked dependencies and release profile. The rebuilt baseline is unmodified [v0.2.0 source](https://github.com/CyberKiska/tidecoin-vanity-address-generator/tree/ed9f03ef23befc07463acfd78a2c156f43b0b094). Scalar retains the same accelerated SHA backends as NEON.
 
 | Pattern | Workers | Published | Rebuilt | Four-way scalar | Four-way NEON | NEON vs published |
