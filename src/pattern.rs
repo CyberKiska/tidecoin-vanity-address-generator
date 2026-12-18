@@ -1,7 +1,7 @@
-use crate::protocol::{ADDRESS_LEN, Address, ScriptHash, address, payload, prefix_bounds};
+use crate::protocol::{
+    ADDRESS_LEN, ALPHABET, Address, ScriptHash, address, payload, prefix_bounds,
+};
 use std::ops::RangeInclusive;
-
-const ALPHABET: &[u8] = b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 
 /// Refuse patterns whose estimated address trials per match exceed this limit.
 /// A pattern that no checksummed address matches has a much higher estimate.

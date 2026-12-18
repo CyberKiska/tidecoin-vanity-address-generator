@@ -33,7 +33,7 @@ SOURCE_FILES = (
     ".github/scripts/core-wallet.sh", ".github/scripts/windows-file-access.ps1",
     "src/main.rs", "src/keccak2.rs", "src/output.rs", "src/output/file_access_tests.rs",
     "src/pattern.rs", "src/preview.rs", "src/protocol.rs", "src/protocol/arm_sha2.rs",
-    "src/ripemd4.rs", "tests/cli.rs",
+    "src/protocol/wif.rs", "src/ripemd4.rs", "tests/cli.rs",
     "tests/core_descriptor.py", "tests/data/COPYING", "tests/data/core-legacy-falcon512.txt",
     "benchmarks/README.md", "benchmarks/cli.py", "benchmarks/compare.py",
     "benchmarks/ripemd4.md", "benchmarks/ripemd4-m1.csv", "benchmarks/ripemd4-m1-digest.csv",

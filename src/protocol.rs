@@ -23,6 +23,9 @@ use crate::ripemd4;
     not(feature = "portable")
 ))]
 mod arm_sha2;
+mod wif;
+
+pub const ALPHABET: &[u8; 58] = b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 
 pub const ADDRESS_LEN: usize = 34;
 const SCRIPT_VERSION: u8 = 65;
@@ -111,20 +114,7 @@ impl KeyPair {
         check_ntru_equation(&self.secret)
             .ok_or_else(|| io::Error::other("the secret key fails the NTRU equation"))?;
         sign_and_verify(&self.secret, &derived)?;
-        // 0x7d || raw secret || 0x01 || raw public || checksum.
-        let mut body = Zeroizing::new(Vec::with_capacity(
-            SIGN_KEY_SIZE_512 + 1 + VRFY_KEY_SIZE_512,
-        ));
-        body.extend_from_slice(&self.secret);
-        body.push(1);
-        body.extend_from_slice(&derived);
-        let mut out = Zeroizing::new(vec![0; (body.len() + 5) * 3 / 2 + 1]);
-        let len = bs58::encode(&*body)
-            .with_check_version(WIF_VERSION)
-            .onto(out.as_mut_slice())
-            .map_err(|e| io::Error::other(e.to_string()))?;
-        out.truncate(len);
-        Ok(out)
+        wif::encode(&self.secret, &derived)
     }
 }
 
