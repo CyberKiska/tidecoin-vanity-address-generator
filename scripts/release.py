@@ -39,6 +39,10 @@ SOURCE_FILES = (
     "benchmarks/ripemd4.md", "benchmarks/ripemd4-m1.csv", "benchmarks/ripemd4-m1-digest.csv",
     "benchmarks/m1/README.md", "benchmarks/m1/v0.2.1-complete.csv",
     "benchmarks/m1/v0.2.1-steady.csv", "benchmarks/m1/v0.2.1-easy.csv",
+    "benchmarks/m1/sha.md", "benchmarks/m1/sha-inputs.csv",
+    "benchmarks/m1/sha-rounds.csv", "benchmarks/m1/sha-search.csv",
+    "benchmarks/m1/v0.2.2-complete.csv", "benchmarks/m1/v0.2.2-steady.csv",
+    "benchmarks/m1/v0.2.2-easy.csv",
     f"licenses/musl-{MUSL}/COPYRIGHT",
 )
 RUST_NOTICES = (
