@@ -354,7 +354,7 @@ dependencies = [
 
 [[package]]
 name = "tdc-vanity"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "bs58",
  "clap",
