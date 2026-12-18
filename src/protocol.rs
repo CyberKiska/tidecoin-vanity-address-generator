@@ -80,6 +80,9 @@ impl KeyPair {
     /// A signed rotation keeps every coefficient's magnitude and every
     /// |g(zeta)|, so the norms, parity and Gram-Schmidt quality are unchanged.
     pub fn rotated(&self, k: usize) -> io::Result<Self> {
+        if k >= ROTATIONS {
+            return Err(io::Error::other("invalid rotation offset"));
+        }
         let invalid = || io::Error::other("cannot decode the secret key to rotate it");
         let mut polys = Zeroizing::new([[0i8; N]; 4]);
         let [f, g, big_f, turned] = &mut *polys;
@@ -93,15 +96,20 @@ impl KeyPair {
         rotate_small(big_f, (ROTATIONS - k) % ROTATIONS, turned);
         codec::trim_i8_encode(turned, 8, &mut pair.secret[at..]).map_err(|_| invalid())?;
         let mut h = decode_public(&self.public).ok_or_else(invalid)?;
-        for _ in 0..k {
-            times_x(&mut h);
+        let offset = k % N;
+        h.rotate_right(offset);
+        // The split separates coefficients that wrap around x^N = -1.
+        // An additional N turns flips both signs.
+        let (wrapped, straight) = h.split_at_mut(offset);
+        for c in if k < N { wrapped } else { straight } {
+            *c = (Q - *c) % Q;
         }
         encode_public(&h, &mut pair.public);
         Ok(pair)
     }
 
     pub fn verified_wif(&self, expected: &Address) -> io::Result<Zeroizing<Vec<u8>>> {
-        let sk = SigningKey512::decode(&self.secret)
+        let mut sk = SigningKey512::decode(&self.secret)
             .ok_or_else(|| io::Error::other("Falcon secret-key validation failed"))?;
         let mut derived = [0; VRFY_KEY_SIZE_512];
         sk.to_verifying_key(&mut derived)
@@ -113,7 +121,7 @@ impl KeyPair {
         }
         check_ntru_equation(&self.secret)
             .ok_or_else(|| io::Error::other("the secret key fails the NTRU equation"))?;
-        sign_and_verify(&self.secret, &derived)?;
+        sign_and_verify(&mut sk, &derived)?;
         wif::encode(&self.secret, &derived)
     }
 }
@@ -141,19 +149,27 @@ fn check_ntru_equation(secret: &[u8]) -> Option<()> {
     mq::mqpoly_NTT_to_int(logn, w);
     mq::mqpoly_int_to_small(logn, w, big_g).then_some(())?;
 
-    // Negacyclic product over the integers, where x^N = -1.
-    let mut d = [0i32; N];
+    let mut d = Zeroizing::new([0i32; N]);
+    ntru_product(f, g, big_f, big_g, &mut d);
+    d[0] -= i32::from(Q);
+    (d.iter().fold(0, |diff, &x| diff | x) == 0).then_some(())
+}
+
+/// Accumulate fG - gF in Z[x]/(x^N + 1). Split at the wrap so the two
+/// contiguous loops can vectorize. Even full-range i8 inputs contribute at
+/// most 2 * N products of magnitude 128^2 per coefficient.
+fn ntru_product(f: &[i8; N], g: &[i8; N], big_f: &[i8; N], big_g: &[i8; N], d: &mut [i32; N]) {
+    const _: () = assert!(2 * N * 128 * 128 + Q as usize <= i32::MAX as usize);
     for i in 0..N {
-        for j in 0..N {
-            let t = f[i] as i32 * big_g[j] as i32 - g[i] as i32 * big_f[j] as i32;
-            if i + j < N {
-                d[i + j] += t;
-            } else {
-                d[i + j - N] -= t;
-            }
+        let (wrapped, straight) = d.split_at_mut(i);
+        let (a, b) = (i32::from(f[i]), i32::from(g[i]));
+        for (j, c) in straight.iter_mut().enumerate() {
+            *c += a * i32::from(big_g[j]) - b * i32::from(big_f[j]);
+        }
+        for (j, c) in wrapped.iter_mut().enumerate() {
+            *c -= a * i32::from(big_g[N - i + j]) - b * i32::from(big_f[N - i + j]);
         }
     }
-    (d[0] == 12289 && d[1..].iter().all(|&x| x == 0)).then_some(())
 }
 
 /// f, g and F from a raw Falcon-512 secret key, after its header byte.
@@ -294,9 +310,8 @@ pub fn check_batch_hashing() -> io::Result<()> {
 
 /// Signs a fixed message in Tidecoin's strict Falcon-512 mode and checks the
 /// signature with the separate verifier, which must also reject another message.
-fn sign_and_verify(secret: &[u8], public: &Public) -> io::Result<()> {
+fn sign_and_verify(sk: &mut SigningKey512, public: &Public) -> io::Result<()> {
     let failed = || io::Error::other("the key pair failed its signing self-test");
-    let mut sk = SigningKey512::decode(secret).ok_or_else(failed)?;
     let vk = VerifyingKey512::decode(public).ok_or_else(failed)?;
     let mut rng = ShakeRng::new()?;
     let mut sig = [0; SIGNATURE_SIZE_512];
@@ -563,6 +578,31 @@ mod tests {
     }
 
     #[test]
+    fn integer_product_matches_negacyclic_convolution() {
+        // Compare every output coefficient with the unsplit integer formula.
+        // Exercise both signs and the largest possible inputs.
+        for [f, g, big_f, big_g] in [
+            [[-128; N], [127; N], [127; N], [-128; N]],
+            [[127; N], [-128; N], [-128; N], [-128; N]],
+            std::array::from_fn(|j| {
+                std::array::from_fn(|i| ((i * i + i * (2 * j + 3) + j * 73) % 256) as u8 as i8)
+            }),
+        ] {
+            let mut d = [0; N];
+            ntru_product(&f, &g, &big_f, &big_g, &mut d);
+            let mut reference = [0i64; N];
+            for i in 0..N {
+                for j in 0..N {
+                    let t = i64::from(f[i]) * i64::from(big_g[j])
+                        - i64::from(g[i]) * i64::from(big_f[j]);
+                    reference[(i + j) % N] += if i + j < N { t } else { -t };
+                }
+            }
+            assert_eq!(d.map(i64::from), reference);
+        }
+    }
+
+    #[test]
     fn rotated_keys_are_valid_exportable_pairs() {
         let mut generator = KeyPairGenerator512::default();
         for byte in [0, 1, 2, 9] {
@@ -570,11 +610,13 @@ mod tests {
                 KeyPair::from_seed(&mut generator, &[byte; FALCON_KEYGEN_SEED_SIZE]).unwrap();
             let mut h = decode_public(pair.public()).unwrap();
             let mut expected = [0; VRFY_KEY_SIZE_512];
+            assert!(pair.rotated(ROTATIONS).is_err());
+            assert!(pair.rotated(usize::MAX).is_err());
             for k in 0..ROTATIONS {
+                let rotated = pair.rotated(k).unwrap();
+                encode_public(&h, &mut expected);
+                assert_eq!(rotated.public(), &expected, "seed {byte} rotation {k}");
                 if [0, 1, 2, 255, 511, 512, 513, 700, 1023].contains(&k) {
-                    let rotated = pair.rotated(k).unwrap();
-                    encode_public(&h, &mut expected);
-                    assert_eq!(rotated.public(), &expected, "seed {byte} rotation {k}");
                     // Decodes, re-derives h, satisfies fG - gF = q, signs and verifies.
                     let addr = address(&script_hash(rotated.public()));
                     rotated.verified_wif(&addr).unwrap();
@@ -595,8 +637,9 @@ mod tests {
         let mut generator = KeyPairGenerator512::default();
         let a = KeyPair::from_seed(&mut generator, &[0; FALCON_KEYGEN_SEED_SIZE]).unwrap();
         let b = KeyPair::from_seed(&mut generator, &[1; FALCON_KEYGEN_SEED_SIZE]).unwrap();
-        sign_and_verify(&a.secret, a.public()).unwrap();
-        assert!(sign_and_verify(&a.secret, b.public()).is_err());
+        let mut sk = SigningKey512::decode(&a.secret).unwrap();
+        sign_and_verify(&mut sk, a.public()).unwrap();
+        assert!(sign_and_verify(&mut sk, b.public()).is_err());
     }
 
     #[test]

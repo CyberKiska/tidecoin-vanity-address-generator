@@ -203,6 +203,13 @@ fn run(args: Args) -> io::Result<()> {
         .map_or_else(thread::available_parallelism, Ok)?
         .get();
     let (address, pair) = search(&pattern, workers)?;
+    // Independently confirm the original literals, even if the search
+    // normalized an empty prefix or combined overlapping patterns.
+    if !address.starts_with(args.prefix.as_bytes()) || !address.ends_with(args.postfix.as_bytes()) {
+        return Err(io::Error::other(
+            "winning address failed the requested pattern",
+        ));
+    }
     let wif = pair.verified_wif(&address)?;
     dest.save(&address, &wif)?;
     writeln!(
