@@ -98,6 +98,13 @@ jobs:
           # sha2 0.11 selects its software backend by cfg, not by feature.
           RUSTFLAGS: '--cfg sha2_backend="soft"'
         run: rustup run "$TDC_RUST" cargo test --release --locked --target "$TDC_TARGET" --no-default-features --features portable -- --include-ignored --show-output
+      - name: Test Arm SHA-256 and NEON independently
+        if: matrix.target == 'aarch64-apple-darwin'
+        run: |
+          for features in arm-sha2,arm-sha3 arm-neon,arm-sha3; do
+            rustup run "$TDC_RUST" cargo test --release --locked --target "$TDC_TARGET" \
+              --no-default-features --features "$features" -- --include-ignored --show-output
+          done
       - name: Static musl release tests
         if: runner.os == 'Linux'
         env:
