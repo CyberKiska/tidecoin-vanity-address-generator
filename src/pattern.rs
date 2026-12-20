@@ -1,7 +1,36 @@
 use crate::protocol::{
-    ADDRESS_LEN, ALPHABET, Address, ScriptHash, address, payload, prefix_bounds,
+    ADDRESS_LEN, ALPHABET, Address, SCRIPT_VERSION, ScriptHash, address, checksum, prefix_bounds,
 };
 use std::ops::RangeInclusive;
+
+/// 58^7 divides the contribution of any more significant Base58 digits.
+/// A seven-digit residue also determines all shorter suffix residues.
+const TAIL_DIGITS: usize = 7;
+const MAX_MODULUS: u64 = 58u64.pow(TAIL_DIGITS as u32);
+
+/// Value of version || hash || 00000000 modulo every 58^d for d <= 7,
+/// up to a multiple of 58^7. Derive the weights once, in big-endian order.
+/// Ten 16-bit terms and the version fit in u64 even before reduction.
+fn hash_term(hash: &ScriptHash) -> u64 {
+    const _: () = assert!(MAX_MODULUS <= (u64::MAX - u32::MAX as u64) / (10 * u16::MAX as u64 + 1));
+    const WEIGHTS: [u64; 11] = {
+        let mut weights = [0; 11];
+        let mut power = (1u64 << 32) % MAX_MODULUS;
+        let mut i = 10;
+        while i > 0 {
+            weights[i] = power;
+            power = (power << 16) % MAX_MODULUS;
+            i -= 1;
+        }
+        weights[0] = SCRIPT_VERSION as u64 * power % MAX_MODULUS;
+        weights
+    };
+    let mut sum = WEIGHTS[0];
+    for (word, weight) in hash.as_chunks::<2>().0.iter().zip(&WEIGHTS[1..]) {
+        sum += u64::from(u16::from_be_bytes(*word)) * weight;
+    }
+    sum
+}
 
 /// Refuse patterns whose estimated address trials per match exceed this limit.
 /// A pattern that no checksummed address matches has a much higher estimate.
@@ -53,18 +82,16 @@ impl Pattern {
         let prefix = mask[..prefix_len].to_vec();
         let range =
             prefix_bounds(&prefix).ok_or("prefix is outside the mainnet T address range")?;
-        // The last d digits of an address are its payload modulo 58^d. Five
-        // digits keep the arithmetic in u64 and let one hash in 6.6e8 through.
-        let tail = postfix[postfix.len().saturating_sub(5)..].iter().fold(
-            (1, 0),
-            |(modulus, value), &ch| {
+        // The last d digits of an address are its payload modulo 58^d.
+        let tail = postfix[postfix.len().saturating_sub(TAIL_DIGITS)..]
+            .iter()
+            .fold((1, 0), |(modulus, value), &ch| {
                 let digit = ALPHABET
                     .iter()
                     .position(|&a| a == ch)
                     .expect("checked above");
                 (modulus * 58, value * 58 + digit as u64)
-            },
-        );
+            });
         Ok(Self {
             prefix,
             postfix: postfix.to_vec(),
@@ -101,11 +128,24 @@ impl Pattern {
     /// Necessary for a postfix match, without Base58 encoding.
     fn tail_matches(&self, hash: &ScriptHash) -> bool {
         let (modulus, value) = self.tail;
-        modulus == 1
-            || payload(hash)
-                .iter()
-                .fold(0, |r, &b| (r * 256 + u64::from(b)) % modulus)
-                == value
+        if modulus == 1 {
+            return true;
+        }
+        let base = hash_term(hash);
+        if modulus <= u64::from(u32::MAX) {
+            return (base + u64::from(checksum(hash))) % modulus == value;
+        }
+
+        // Six or more digits give a modulus larger than the entire checksum
+        // range. There can be at most one possible checksum. Most hashes have
+        // none, so skip the two SHA-256 evaluations for them.
+        let residue = base % modulus;
+        let required = if value >= residue {
+            value - residue
+        } else {
+            value + modulus - residue
+        };
+        required <= u64::from(u32::MAX) && required == u64::from(checksum(hash))
     }
 }
 
@@ -140,12 +180,36 @@ mod tests {
                     .wrapping_add(1);
                 *b = (state >> 56) as u8;
             }
+            // Reference the original byte-at-a-time reduction as well as the
+            // independent Base58Check encoder. Cover every supported modulus.
+            let mut bytes = [0u8; 25];
+            bytes[0] = SCRIPT_VERSION;
+            bytes[1..21].copy_from_slice(&hash);
+            bytes[21..].copy_from_slice(&checksum(&hash).to_be_bytes());
             let encoded = address(&hash);
             let s = std::str::from_utf8(&encoded).unwrap();
-            let own = (1..=7).map(|d| &s[ADDRESS_LEN - d..]);
-            for postfix in own.chain(["1", "z", "zz", "abc", "Tide", "11111", "x9zzz1"]) {
+            for d in 1..=TAIL_DIGITS {
+                let m = 58u64.pow(d as u32);
+                let expected = bytes.iter().fold(0, |r, &b| (r * 256 + u64::from(b)) % m);
+                assert_eq!(
+                    (hash_term(&hash) + u64::from(checksum(&hash))) % m,
+                    expected
+                );
+            }
+            let own = (1..=10).map(|d| &s[ADDRESS_LEN - d..]);
+            for postfix in own.chain([
+                "1",
+                "z",
+                "zz",
+                "abc",
+                "Tide",
+                "11111",
+                "x9zzz1",
+                "zzzzzzz",
+                "123456789",
+            ]) {
                 let pattern = Pattern::new("", postfix).unwrap();
-                let tail = &postfix[postfix.len().saturating_sub(5)..];
+                let tail = &postfix[postfix.len().saturating_sub(TAIL_DIGITS)..];
                 assert_eq!(
                     pattern.tail_matches(&hash),
                     s.ends_with(tail),

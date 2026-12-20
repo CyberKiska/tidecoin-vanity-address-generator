@@ -28,7 +28,7 @@ mod wif;
 pub const ALPHABET: &[u8; 58] = b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 
 pub const ADDRESS_LEN: usize = 34;
-const SCRIPT_VERSION: u8 = 65;
+pub const SCRIPT_VERSION: u8 = 65;
 const WIF_VERSION: u8 = 125;
 const SCHEME: u8 = 7;
 const N: usize = 1 << FN_DSA_LOGN_512;
@@ -380,14 +380,13 @@ pub fn script_hash(public: &Public) -> ScriptHash {
     Ripemd160::digest(Sha256::digest(redeem)).into()
 }
 
-/// Version, script hash and checksum: the 25 bytes an address encodes.
-pub fn payload(hash: &ScriptHash) -> [u8; 25] {
-    let mut bytes = [0; 25];
-    bytes[0] = SCRIPT_VERSION;
-    bytes[1..21].copy_from_slice(hash);
-    let check = Sha256::digest(Sha256::digest(&bytes[..21]));
-    bytes[21..].copy_from_slice(&check[..4]);
-    bytes
+/// The four Base58Check bytes interpreted as the low word of the payload.
+pub fn checksum(hash: &ScriptHash) -> u32 {
+    let mut input = [0; 21];
+    input[0] = SCRIPT_VERSION;
+    input[1..].copy_from_slice(hash);
+    let digest = Sha256::digest(Sha256::digest(input));
+    u32::from_be_bytes(digest[..4].try_into().expect("SHA-256 digest has 32 bytes"))
 }
 
 pub fn address(hash: &ScriptHash) -> Address {
