@@ -13,16 +13,18 @@
 
 use std::io;
 
-use tide_fn_dsa_comm::{codec, mq};
+use tide_fn_dsa_comm::codec;
 use tide_fn_dsa_kgen::{FALCON_KEYGEN_SEED_SIZE, FN_DSA_LOGN_512, VRFY_KEY_SIZE_512};
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::keccak2::{self, State2};
 use crate::protocol::Public;
 
+mod ntt;
+
 const LOGN: u32 = FN_DSA_LOGN_512;
 const N: usize = 1 << LOGN;
-const Q: f64 = 12289.0;
+const Q: f64 = crate::protocol::Q as f64;
 
 // Falcon's CDT for sigma = 1.17 * sqrt(q / 2048), as in Core and tide-fn-dsa.
 const GAUSS: [u64; 27] = [
@@ -54,6 +56,15 @@ const GAUSS: [u64; 27] = [
     4,
     0,
 ];
+
+pub fn check_arithmetic() -> io::Result<()> {
+    if !ntt::self_test() {
+        return Err(io::Error::other(
+            "preview polynomial division self-test failed",
+        ));
+    }
+    Ok(())
+}
 
 pub type Seed = [u8; FALCON_KEYGEN_SEED_SIZE];
 
@@ -172,15 +183,13 @@ impl<L: Lanes> Pipeline<L> {
         if !in_range || norm >= 16823 || !self.orthogonal_norm_ok(f, g) {
             return false;
         }
-        let mut words = Zeroizing::new([0u16; 2 * N]);
-        let (h, scratch) = words.split_at_mut(N);
-        if !mq::mqpoly_small_is_invertible(LOGN, f, scratch) {
+        let mut h = Zeroizing::new([0u16; N]);
+        if !ntt::quotient(f, g, &mut h) {
             return false;
         }
-        mq::mqpoly_div_small(LOGN, f, g, h, scratch);
         let public = &mut self.public[slot];
         public[0] = LOGN as u8;
-        codec::modq_encode(h, &mut public[1..]).expect("h has N coefficients below q");
+        codec::modq_encode(&h[..], &mut public[1..]).expect("h has N coefficients below q");
         true
     }
 
