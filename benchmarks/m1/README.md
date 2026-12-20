@@ -5,6 +5,25 @@ These are local experimental builds on an eight-core Apple M1 running macOS
 and LLVM 23.1.7 without added CPU or math flags. The [benchmark
 guide](../README.md) describes the workloads, pairing and uncertainty.
 
+## Historical reference
+
+[Five paired rounds](reference.csv) used `--workers 1 8 --reports 1 --cases
+prefix suffix --rounds 5 --seed 20261217` on 17 December 2026. Each sample
+ends at the first progress report. Divide total trials by total wall time
+for the rates below. These are short search rates and exclude export.
+
+| Case | Workers | v0.1.1 | v0.2.0 | Ratio |
+| --- | ---: | ---: | ---: | ---: |
+| Prefix | 1 | 2,667 | 744,679 | 279× |
+| Suffix | 1 | 2,655 | 664,627 | 250× |
+| Prefix | 8 | 11,225 | 4,027,523 | 359× |
+| Suffix | 8 | 11,556 | 3,572,166 | 309× |
+
+v0.1.1 searches one candidate per preview. v0.2.0 and later search up
+to 1,024 related rotations. The ratios compare address trials. The
+number of independent seeds processed per second is a different quantity.
+The development baseline for the comparisons below is v0.2.0.
+
 ## v0.2.1 against v0.2.0
 
 The audited four-lane RIPEMD-160 path with NEON improved **complete search
@@ -63,6 +82,7 @@ release tests ran under Rosetta for compatibility coverage only.
 
 | Build | SHA-256 of the measured local file |
 | --- | --- |
+| v0.1.1 | `5bfe8dd075a805e8c29c559f75058afa57f1e5a28404694dba4cebecbb569476` |
 | v0.2.0 | `3a8d17281c3daa6b63dc35bd860ab2f586cde74b23429e4845ee2121e0e74985` |
 | v0.2.1 | `a9b8d25b05e0d765048d348188ab89c4faf19084fa76a64323b5787d0490f322` |
 | v0.2.2 | `f4a3e389fae120fd6fb7ef8cb4392295907a1059a84b7401128038bf60f11217` |

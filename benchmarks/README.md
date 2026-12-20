@@ -39,6 +39,9 @@ only the shuffle of workloads and adjacent processes within each round.
 | Prefix | `TDe12` | | 4.55 million |
 | Suffix | | `1234` | 11.32 million |
 | Mixed | `TDe` | `12` | 4.55 million |
+| Short prefix | `TDe1` | | 78,500 |
+| Short suffix | | `123` | 195,112 |
+| Short mixed | `TDe` | `1` | 78,500 |
 | Easy | `T` | | 1 |
 
 Time starts before spawning the process and ends on exit. It includes startup,
@@ -56,6 +59,11 @@ candidate-to-baseline rate ratios. The interval resamples whole paired rounds
 variation in this run. It cannot account for differences between machines,
 thermal trends or changes in workload. Easy searches report median wall time
 separately because workers race to complete a nearly immediate hit.
+
+Use `--cases short-prefix short-suffix short-mixed` to compare complete
+searches on releases with very different rates, including v0.1.1. Keep this
+series separate from the default three workloads. Fixed costs such as export
+and process startup account for more of the wall time in short searches.
 
 ## Independent checks
 

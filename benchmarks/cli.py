@@ -26,6 +26,9 @@ COMPLETE = {
     "prefix": ("TDe12", ""),
     "suffix": ("", "1234"),
     "mixed": ("TDe", "12"),
+    "short-prefix": ("TDe1", ""),
+    "short-suffix": ("", "123"),
+    "short-mixed": ("TDe", "1"),
     "easy": ("T", ""),
 }
 SUSTAINED = {
@@ -70,8 +73,10 @@ def measure(binary, workers, case, reports):
             run = subprocess.run(args, capture_output=True, timeout=180)
             elapsed = perf_counter_ns() - start
             address = run.stdout.strip()
+            # 34 address bytes, a colon, 2,983 WIF characters and LF. Do
+            # not read the spending key into the benchmark process.
             if (run.returncode or len(address) != 34 or not address.startswith(prefix.encode())
-                    or not address.endswith(suffix.encode()) or out.stat().st_size < 2900):
+                    or not address.endswith(suffix.encode()) or out.stat().st_size != 3019):
                 raise RuntimeError("No valid export")
             if os.name == "posix" and out.stat().st_mode & 0o077:
                 raise RuntimeError("Insecure export permissions")
@@ -102,8 +107,10 @@ def main():
                         help="Stop after this many five-second reports (POSIX only)")
     parser.add_argument("--seed", type=int, default=20261217, help="Benchmark order only")
     options = parser.parse_args()
-    if options.reports and (os.name != "posix" or "easy" in options.cases):
-        parser.error("Sustained mode requires POSIX and a selective pattern")
+    if options.reports and (os.name != "posix" or not set(options.cases) <= SUSTAINED.keys()):
+        parser.error("Sustained mode requires POSIX and prefix, suffix or mixed")
+    if len(set(options.cases)) != len(options.cases) or len(set(options.workers)) != len(options.workers):
+        parser.error("Repeat with --rounds instead of duplicate cases or worker counts")
     binaries = [p.absolute() for p in options.binaries]
     if len({p.name for p in binaries}) != len(binaries):
         parser.error("Name the executables distinctly")
