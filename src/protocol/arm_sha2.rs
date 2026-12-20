@@ -156,6 +156,39 @@ pub(super) fn script_hashes([a, b, c, d]: [&Body; 4]) -> [ScriptHash; 4] {
     ripemd4::digest(&[a, b, c, d])
 }
 
+#[target_feature(enable = "sha2")]
+fn checksum_pair(hashes: [ScriptHash; 2]) -> [u32; 2] {
+    let initial = [IV.each_ref().map(|v| words(v)); 2];
+    let mut h = initial;
+    let blocks = hashes.map(|hash| {
+        let mut block = [0; 64];
+        block[0] = super::SCRIPT_VERSION;
+        block[1..21].copy_from_slice(&hash);
+        block[21] = 0x80;
+        block[63] = 21 * 8;
+        block
+    });
+    compress(&mut h, blocks.each_ref());
+    let blocks = h.map(|state| {
+        let mut block = [0; 64];
+        block[..32].copy_from_slice(&serialize(state));
+        block[32] = 0x80;
+        block[62] = 1; // 256 bits in big-endian order.
+        block
+    });
+    h = initial;
+    compress(&mut h, blocks.each_ref());
+    // The first digest word is already the checksum as a big-endian number.
+    h.map(|x| std::arch::aarch64::vgetq_lane_u32::<0>(x[0]))
+}
+
+#[target_feature(enable = "sha2")]
+pub(super) fn checksums([a, b, c, d]: [ScriptHash; 4]) -> [u32; 4] {
+    let [a, b] = checksum_pair([a, b]);
+    let [c, d] = checksum_pair([c, d]);
+    [a, b, c, d]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

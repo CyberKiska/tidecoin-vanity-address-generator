@@ -57,18 +57,18 @@ fn worker(
         // Each seed's key yields ROTATIONS keys (f, x^k g); see KeyPair::rotated.
         rotations.set(&decode_public(&public).expect("the preview encodes a valid h"));
         let mut k = 0;
-        let hit = 'batches: loop {
+        let hit = loop {
             if k == ROTATIONS || stop.load(Relaxed) {
                 break None;
             }
             // Hash four at once, but preserve the first match and count only
             // the addresses actually tested, even on a partial final batch.
-            for hash in rotations.script_hashes(k) {
-                if let Some(addr) = pattern.candidate(&hash) {
-                    break 'batches Some(addr);
-                }
-                k += 1;
+            let hashes = rotations.script_hashes(k);
+            if let Some((lane, addr)) = pattern.first_match(&hashes) {
+                k += lane;
+                break Some(addr);
             }
+            k += hashes.len();
         };
         // One shared counter update per seed keeps workers off its cache line.
         candidates.fetch_add(k as u64 + hit.is_some() as u64, Relaxed);

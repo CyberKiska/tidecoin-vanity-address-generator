@@ -296,10 +296,13 @@ pub fn check_batch_hashing() -> io::Result<()> {
             times_x(&mut h);
             offset += 1;
         }
-        for hash in rotations.script_hashes(start) {
+        let hashes = rotations.script_hashes(start);
+        for (hash, check) in hashes.iter().zip(checksums(&hashes)) {
             encode_public(&h, &mut key);
-            if script_hash(&key) != hash {
-                return Err(io::Error::other("four-way script hash self-test failed"));
+            if script_hash(&key) != *hash || checksum(hash) != check {
+                return Err(io::Error::other(
+                    "four-way hash or checksum self-test failed",
+                ));
             }
             times_x(&mut h);
             offset += 1;
@@ -387,6 +390,21 @@ pub fn checksum(hash: &ScriptHash) -> u32 {
     input[1..].copy_from_slice(hash);
     let digest = Sha256::digest(Sha256::digest(input));
     u32::from_be_bytes(digest[..4].try_into().expect("SHA-256 digest has 32 bytes"))
+}
+
+/// Checksums for four short postfix comparisons without a selective prefix.
+pub fn checksums(hashes: &[ScriptHash; ripemd4::LANES]) -> [u32; ripemd4::LANES] {
+    #[cfg(all(
+        target_arch = "aarch64",
+        target_endian = "little",
+        feature = "arm-sha2",
+        not(feature = "portable")
+    ))]
+    if std::arch::is_aarch64_feature_detected!("sha2") {
+        // SAFETY: FEAT_SHA256 was just detected.
+        return unsafe { arm_sha2::checksums(*hashes) };
+    }
+    hashes.each_ref().map(checksum)
 }
 
 pub fn address(hash: &ScriptHash) -> Address {
@@ -525,7 +543,9 @@ mod tests {
                 KeyPair::from_seed(&mut generator, &[byte; FALCON_KEYGEN_SEED_SIZE]).unwrap();
             windows.set(&decode_public(pair.public()).unwrap());
             for start in (0..ROTATIONS).step_by(ripemd4::LANES) {
-                for (lane, hash) in windows.script_hashes(start).iter().enumerate() {
+                let hashes = windows.script_hashes(start);
+                assert_eq!(checksums(&hashes), hashes.each_ref().map(checksum));
+                for (lane, hash) in hashes.iter().enumerate() {
                     windows.encode(start + lane, &mut public);
                     assert_eq!(*hash, script_hash(&public));
                     digest.update(hash);

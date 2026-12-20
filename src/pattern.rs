@@ -1,6 +1,8 @@
 use crate::protocol::{
-    ADDRESS_LEN, ALPHABET, Address, SCRIPT_VERSION, ScriptHash, address, checksum, prefix_bounds,
+    ADDRESS_LEN, ALPHABET, Address, SCRIPT_VERSION, ScriptHash, address, checksum, checksums,
+    prefix_bounds,
 };
+use crate::ripemd4::LANES;
 use std::ops::RangeInclusive;
 
 /// 58^7 divides the contribution of any more significant Base58 digits.
@@ -117,10 +119,36 @@ impl Pattern {
         2f64.powi(160) / width * 58f64.powi(free_suffix as i32)
     }
 
+    /// Select the first match in rotation order. If every hash needs its
+    /// checksum we can hash them in pairs. With a selective prefix or a
+    /// long suffix, let the cheap numeric checks reject most hashes first.
+    pub fn first_match(&self, hashes: &[ScriptHash; LANES]) -> Option<(usize, Address)> {
+        let (modulus, value) = self.tail;
+        if self.prefix.len() == 1 && (2..=u64::from(u32::MAX)).contains(&modulus) {
+            let checks = checksums(hashes);
+            for (lane, (hash, check)) in hashes.iter().zip(checks).enumerate() {
+                if (hash_term(hash) + u64::from(check)) % modulus == value
+                    && let Some(addr) = self.confirm(hash)
+                {
+                    return Some((lane, addr));
+                }
+            }
+            return None;
+        }
+        hashes
+            .iter()
+            .enumerate()
+            .find_map(|(lane, hash)| Some((lane, self.candidate(hash)?)))
+    }
+
     pub fn candidate(&self, hash: &ScriptHash) -> Option<Address> {
         if !self.range.contains(hash) || !self.tail_matches(hash) {
             return None;
         }
+        self.confirm(hash)
+    }
+
+    fn confirm(&self, hash: &ScriptHash) -> Option<Address> {
         let text = address(hash);
         (text.starts_with(&self.prefix) && text.ends_with(&self.postfix)).then_some(text)
     }
@@ -216,6 +244,35 @@ mod tests {
                     "{s} / {postfix}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn batch_preserves_first_literal_match_for_every_suffix_length() {
+        for byte in 0u8..64 {
+            let hashes = std::array::from_fn(|i| [byte.wrapping_add(i as u8); 20]);
+            let texts = hashes.each_ref().map(address);
+            for addr in &texts {
+                let s = std::str::from_utf8(addr).unwrap();
+                for d in 0..=ADDRESS_LEN {
+                    let suffix = &s[ADDRESS_LEN - d..];
+                    for prefix in [&s[..1], &s[..3]] {
+                        let p = Pattern::new(prefix, suffix).unwrap();
+                        let expected = texts
+                            .iter()
+                            .enumerate()
+                            .find(|(_, text)| {
+                                text.starts_with(prefix.as_bytes())
+                                    && text.ends_with(suffix.as_bytes())
+                            })
+                            .map(|(lane, text)| (lane, *text));
+                        assert_eq!(p.first_match(&hashes), expected);
+                    }
+                }
+            }
+            // Force ties in a single batch.
+            let p = Pattern::new("", std::str::from_utf8(&texts[2][32..]).unwrap()).unwrap();
+            assert_eq!(p.first_match(&[hashes[2]; LANES]), Some((0, texts[2])));
         }
     }
 
