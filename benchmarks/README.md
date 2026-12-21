@@ -89,3 +89,49 @@ cargo test --release --locked --bin tdc-vanity fixed_work_search -- --ignored --
 - The [correctness suite](../README.md#verification) and both Core wallet
   checks exercise export separately. A faster digest or a shorter random
   search alone does not qualify a build for a performance tag.
+
+## Comparing full key generation with Core
+
+The [test probe](core-keygen.rs) compares both serialized keys byte for byte
+and checks the full integer NTRU equation. It takes the first 2,048 previews
+using the same public seed sequence as the worker fixture. It also pins the
+digest of the **full** public keys and the count of preview disagreements.
+The 34 disagreements on this corpus must be discarded by the worker. They
+are distinct from a disagreement between the two full generators, which
+fails the test. A finite corpus cannot establish equality for every seed.
+
+Use a verified [Core v1.0.1 source tree](https://github.com/tidecoin/tidecoin/tree/e4d42b37913c7cfc89e507130724e90dff466328/src/pq)
+and the wrapper from the locked `tide-fn-dsa-kgen` 0.5.0 crate. Set `CORE`
+to the former and `KGEN` to the latter, both absolute paths. Run the
+following in Bash from the repository root. The temporary copy keeps the
+C code and its FFI outside the normal build and tests.
+
+```bash
+set -eu
+probe=$(mktemp -d)
+cp -R src tests Cargo.toml Cargo.lock "$probe/"
+cat benchmarks/core-keygen.rs >> "$probe/src/protocol.rs"
+(
+    cd "$probe"
+    mkdir oracle
+    cd oracle
+    cp -R "$CORE/src/pq/falcon-512" .
+    cp "$CORE/src/pq/"{fips202.c,fips202.h,cleanse.h} .
+    cp "$KGEN/tests/pqclean_ref/"{pqclean_ref.h,oracle_512.c} .
+    cc -std=c99 -O2 -I. -c fips202.c falcon-512/{codec,fft,fpr,keygen,rng,vrfy}.c oracle_512.c
+    ar rcs libcoreoracle.a ./*.o
+    cd ..
+    cat > build.rs <<'RS'
+fn main() {
+    println!("cargo::rustc-link-search=native={}/oracle", env!("CARGO_MANIFEST_DIR"));
+    println!("cargo::rustc-link-lib=static=coreoracle");
+}
+RS
+    cargo test --offline --locked --release --bin tdc-vanity protocol::core_keygen::differential -- --exact
+)
+```
+
+An alternative is to use the crate's own reference implementation. In a
+fresh copy, append the same probe and skip the C compilation and `build.rs`
+steps. Add `--features tide-fn-dsa-kgen/pqclean-ref` before the test name.
+Both checks passed on the M1 for the CPU changes through `7b6c097`.

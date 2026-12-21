@@ -37,6 +37,7 @@ SOURCE_FILES = (
     "src/protocol/wif.rs", "src/ripemd4.rs", "tests/cli.rs",
     "tests/core_descriptor.py", "tests/data/COPYING", "tests/data/core-legacy-falcon512.txt",
     "benchmarks/README.md", "benchmarks/cli.py", "benchmarks/compare.py",
+    "benchmarks/core-keygen.rs",
     "benchmarks/ripemd4.md", "benchmarks/ripemd4-m1.csv", "benchmarks/ripemd4-m1-digest.csv",
     "benchmarks/m1/README.md", "benchmarks/m1/reference.csv",
     "benchmarks/m1/v0.2.1-complete.csv",
