@@ -46,6 +46,15 @@ SOURCE_FILES = (
     "benchmarks/m1/sha-rounds.csv", "benchmarks/m1/sha-search.csv",
     "benchmarks/m1/v0.2.2-complete.csv", "benchmarks/m1/v0.2.2-steady.csv",
     "benchmarks/m1/v0.2.2-easy.csv",
+    "benchmarks/m1/cpu/README.md", "benchmarks/m1/cpu/export-easy.csv",
+    "benchmarks/m1/cpu/exports.csv", "benchmarks/m1/cpu/fft-stages.csv",
+    "benchmarks/m1/cpu/fft-complete.csv", "benchmarks/m1/cpu/fft-easy.csv",
+    "benchmarks/m1/cpu/fft-steady.csv",
+    "benchmarks/m1/cpu/mq-variants.csv", "benchmarks/m1/cpu/overlap.csv",
+    "benchmarks/m1/cpu/post-sha.csv", "benchmarks/m1/cpu/preview-buffers.csv",
+    "benchmarks/m1/cpu/preview-first.csv", "benchmarks/m1/cpu/short.csv",
+    "benchmarks/m1/cpu/tails.csv", "benchmarks/m1/cpu/through-suffix-progress.csv",
+    "benchmarks/m1/cpu/through-suffix.csv",
     f"licenses/musl-{MUSL}/COPYRIGHT",
 )
 RUST_NOTICES = (
