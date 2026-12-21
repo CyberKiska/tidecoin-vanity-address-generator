@@ -222,7 +222,7 @@ rounds 1–16 and 20261225 for 17–56. The extra run followed a borderline
 first result. Pooling sums all trials and all times before dividing.
 Because the amount of work and the baseline speed varied between runs, a
 pooled rate ratio can fall outside the two individual ratios. Neither the
-replication nor the pooled gain reached 8%, so this build received no tag.
+replication nor the pooled gain reached 8%. The same source was later tagged v0.2.3.
 
 [Two-report sustained searches](fft-steady.csv) and [48 easy rounds](fft-easy.csv)
 used seed 20261224. Median time for the guaranteed prefix fell from 30.00
