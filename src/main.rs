@@ -1,4 +1,3 @@
-mod keccak2;
 mod output;
 mod pattern;
 mod preview;
@@ -274,12 +273,14 @@ mod tests {
             .candidate(&script_hash(&previewed))
             .expect("the solver-rejected preview must match the pattern");
 
-        // Give both preview slots the rejected seed before offering the winner.
+        // Give every preview slot the rejected seed before offering the winner.
         // This makes the first result independent of which slot finishes first.
+        let slots = Preview::new().slots();
         let winner_seed = [0; FALCON_KEYGEN_SEED_SIZE];
         let expected = KeyPair::from_seed(&mut generator, &winner_seed).unwrap();
         let expected_address = address(&script_hash(expected.public()));
-        let mut seeds = [rejected_seed, rejected_seed, winner_seed, winner_seed].into_iter();
+        let mut seeds = std::iter::repeat_n(rejected_seed, slots)
+            .chain(std::iter::repeat_n(winner_seed, slots));
         let previews = AtomicU64::new(0);
         let (found_address, found) = worker(&pattern, &AtomicBool::new(false), &previews, |seed| {
             *seed = seeds
@@ -296,9 +297,9 @@ mod tests {
         );
         assert_eq!(found_address, expected_address);
         assert_eq!(found.public(), expected.public());
-        // Every lane matches "T". Both rejected bases must be discarded in
+        // Every lane matches "T". All rejected bases must be discarded in
         // full, and only lane zero of the confirmed base should be counted.
-        assert_eq!(previews.load(Relaxed), 3);
+        assert_eq!(previews.load(Relaxed), slots as u64 + 1);
     }
 
     #[test]
@@ -317,7 +318,7 @@ mod tests {
                 Pattern::new(&text[..12], &text[28..]).unwrap()
             };
             let candidates = AtomicU64::new(0);
-            let mut seeds = [seed; 2].into_iter();
+            let mut seeds = std::iter::repeat_n(seed, Preview::new().slots());
             let (found_address, found) =
                 worker(&pattern, &AtomicBool::new(false), &candidates, |s| {
                     *s = seeds.next().expect("worker skipped the matching lane");
@@ -354,7 +355,8 @@ mod tests {
     #[ignore = "release-mode fixed-work search through verified WIF encoding"]
     fn fixed_work_search() {
         const EXPECTED: &str = "TQVGhH8DVa8mjE9J26E7hJB2ut3waJ2Zzp";
-        const TRIALS: u64 = 1_048_574; // 1,023 complete families, then k = 1,021
+        // 1,023 complete families, then k = 1,021, with two or four preview slots.
+        const TRIALS: u64 = 1_048_574;
         for (name, prefix, suffix) in [
             ("prefix", &EXPECTED[..10], ""),
             ("suffix", "", &EXPECTED[25..]),
@@ -365,7 +367,7 @@ mod tests {
             let mut index = 0u64;
             let start = Instant::now();
             let (address, key) = worker(&pattern, &AtomicBool::new(false), &candidates, |seed| {
-                assert!(index < 1_026, "search missed the fixture");
+                assert!(index < 1_028, "search missed the fixture");
                 seed.copy_from_slice(&Sha384::digest(index.to_le_bytes()));
                 index += 1;
                 Ok(())

@@ -8,8 +8,8 @@
 //! pair, full keygen continues with a later pair. Regenerate a match with the
 //! full Rust generator and compare the public keys before using it.
 //!
-//! Keccak dominates the remaining work, so two seeds are previewed side by
-//! side. With ARMv8 SHA3, every permutation advances both of their streams.
+//! Keccak dominates the remaining work, so several seeds are previewed side by
+//! side. With AVX2 or ARMv8 SHA3, every permutation advances all their streams.
 
 use std::io;
 
@@ -17,10 +17,10 @@ use tide_fn_dsa_comm::codec;
 use tide_fn_dsa_kgen::{FALCON_KEYGEN_SEED_SIZE, FN_DSA_LOGN_512, VRFY_KEY_SIZE_512};
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::keccak2::{self, State2};
 use crate::protocol::Public;
 
 mod fft;
+mod keccak;
 mod ntt;
 
 const LOGN: u32 = FN_DSA_LOGN_512;
@@ -75,20 +75,23 @@ enum Phase {
     Ready,
 }
 
-/// Previews seeds two at a time. With ARMv8 SHA3, each Keccak permutation
-/// advances both SHAKE256 streams; otherwise each stream keeps its own state,
-/// which avoids queueing lanes when there is no two-way permutation to share.
+/// Previews as many seeds side by side as the CPU has Keccak states per
+/// permutation, so that each one advances every SHAKE256 stream. Without such a
+/// permutation each stream keeps its own state, which avoids queueing lanes.
+/// The number of slots changes the order of the previews, never a seed's key.
+#[allow(clippy::large_enum_variant, reason = "one value per worker thread")]
 pub enum Preview {
-    Shared(Pipeline<SharedLanes>),
-    Separate(Pipeline<SeparateLanes>),
+    Four(Pipeline<SharedLanes<4>, 4>),
+    Two(Pipeline<SharedLanes<2>, 2>),
+    Separate(Pipeline<SeparateLanes, 2>),
 }
 
 impl Preview {
     pub fn new() -> Self {
-        if keccak2::two_way_available() {
-            Self::Shared(Pipeline::new())
-        } else {
-            Self::Separate(Pipeline::new())
+        match keccak::width() {
+            4 => Self::Four(Pipeline::new()),
+            2 => Self::Two(Pipeline::new()),
+            _ => Self::Separate(Pipeline::new()),
         }
     }
 
@@ -101,30 +104,65 @@ impl Preview {
         public: &mut Public,
     ) -> io::Result<()> {
         match self {
-            Self::Shared(pipeline) => pipeline.next(fresh, seed, public),
+            Self::Four(pipeline) => pipeline.next(fresh, seed, public),
+            Self::Two(pipeline) => pipeline.next(fresh, seed, public),
             Self::Separate(pipeline) => pipeline.next(fresh, seed, public),
+        }
+    }
+
+    /// Seeds in flight at once.
+    #[cfg(test)]
+    pub fn slots(&self) -> usize {
+        match self {
+            Self::Four(_) => 4,
+            Self::Two(_) | Self::Separate(_) => 2,
         }
     }
 }
 
-pub struct Pipeline<L: Lanes> {
-    lanes: Box<L>,
-    phase: [Phase; 2],
-    seeds: [Seed; 2],
-    f: [[i8; N]; 2],
-    g: [[i8; N]; 2],
-    public: [Public; 2],
+/// The previews of seeds 0 to `count - 1` in seed order, where seed i is
+/// SHA-384 of i as a little-endian u64. Pipelines with different slot counts
+/// finish the same seeds in different orders.
+#[cfg(test)]
+pub fn numbered(preview: &mut Preview, count: usize) -> Vec<(Seed, Public)> {
+    use sha2::{Digest, Sha384};
+    let numbered_seed = |i: usize| -> Seed { Sha384::digest((i as u64).to_le_bytes()).into() };
+    let mut requested = 0;
+    let mut fresh = |seed: &mut Seed| {
+        *seed = numbered_seed(requested);
+        requested += 1;
+        Ok(())
+    };
+    let mut done = std::collections::HashMap::new();
+    let (mut seed, mut public) = ([0; FALCON_KEYGEN_SEED_SIZE], [0; VRFY_KEY_SIZE_512]);
+    let wanted: Vec<Seed> = (0..count).map(numbered_seed).collect();
+    let mut missing: std::collections::HashSet<_> = wanted.iter().copied().collect();
+    while !missing.is_empty() {
+        preview.next(&mut fresh, &mut seed, &mut public).unwrap();
+        missing.remove(&seed);
+        done.insert(seed, public);
+    }
+    wanted.into_iter().map(|seed| (seed, done[&seed])).collect()
 }
 
-impl<L: Lanes> Pipeline<L> {
+pub struct Pipeline<L: Lanes, const W: usize> {
+    lanes: Box<L>,
+    phase: [Phase; W],
+    seeds: [Seed; W],
+    f: [[i8; N]; W],
+    g: [[i8; N]; W],
+    public: [Public; W],
+}
+
+impl<L: Lanes, const W: usize> Pipeline<L, W> {
     fn new() -> Self {
         Self {
             lanes: L::new(),
-            phase: [Phase::NeedsSeed; 2],
-            seeds: [[0; FALCON_KEYGEN_SEED_SIZE]; 2],
-            f: [[0; N]; 2],
-            g: [[0; N]; 2],
-            public: [[0; VRFY_KEY_SIZE_512]; 2],
+            phase: [Phase::NeedsSeed; W],
+            seeds: [[0; FALCON_KEYGEN_SEED_SIZE]; W],
+            f: [[0; N]; W],
+            g: [[0; N]; W],
+            public: [[0; VRFY_KEY_SIZE_512]; W],
         }
     }
 
@@ -141,22 +179,22 @@ impl<L: Lanes> Pipeline<L> {
                 self.phase[slot] = Phase::NeedsSeed;
                 return Ok(());
             }
-            for slot in 0..2 {
+            for slot in 0..W {
                 if self.phase[slot] == Phase::NeedsSeed {
                     fresh(&mut self.seeds[slot])?;
                     self.lanes.reset(slot, &self.seeds[slot]);
                     self.phase[slot] = Phase::Sampling;
                 }
             }
-            // One (f, g) pair per slot. Sampling f for both before g for both
-            // keeps each shared queue within about one polynomial of its partner.
-            for slot in 0..2 {
+            // One (f, g) pair per slot. Sampling every f before any g keeps
+            // each shared queue within about one polynomial of the others.
+            for slot in 0..W {
                 sample(&mut *self.lanes, slot, &mut self.f[slot]);
             }
-            for slot in 0..2 {
+            for slot in 0..W {
                 sample(&mut *self.lanes, slot, &mut self.g[slot]);
             }
-            for slot in 0..2 {
+            for slot in 0..W {
                 if self.passes(slot) {
                     self.phase[slot] = Phase::Ready;
                 }
@@ -184,7 +222,7 @@ impl<L: Lanes> Pipeline<L> {
     }
 }
 
-impl<L: Lanes> Drop for Pipeline<L> {
+impl<L: Lanes, const W: usize> Drop for Pipeline<L, W> {
     fn drop(&mut self) {
         self.seeds.zeroize();
         self.f.zeroize();
@@ -194,9 +232,11 @@ impl<L: Lanes> Drop for Pipeline<L> {
 
 const RATE_LANES: usize = 136 / 8;
 /// Lanes a slot can hold unread: room for two polynomials (2 * 2048 values).
+// Four slots stream through 128 KiB of queues, more than an x86 L1
+// cache. Sample in smaller chunks if a native profile shows the misses.
 const QUEUE: usize = 4096;
 
-/// Two SHAKE256 streams squeezed one Keccak lane at a time. Falcon's
+/// SHAKE256 streams squeezed one Keccak lane at a time. Falcon's
 /// get_rng_u64 reads eight little-endian bytes at a time from offset 0, and the
 /// 136-byte rate is 17 whole lanes, so every value it reads is one state lane.
 pub trait Lanes {
@@ -240,7 +280,7 @@ impl Lanes for SeparateLanes {
     #[inline(always)]
     fn next(&mut self, slot: usize) -> u64 {
         if self.lane[slot] == RATE_LANES {
-            keccak::f1600(&mut self.state[slot]);
+            keccak::permute(std::slice::from_mut(&mut self.state[slot]));
             self.lane[slot] = 0;
         }
         self.lane[slot] += 1;
@@ -254,33 +294,29 @@ impl Drop for SeparateLanes {
     }
 }
 
-/// Both streams share each two-way permutation, which also queues the new
-/// block of each, so a slot never loses lanes it has not read.
-pub struct SharedLanes {
-    state: State2,
-    queue: [[u64; QUEUE]; 2],
+/// All streams share each permutation, which also queues the new block of
+/// each, so a slot never loses lanes it has not read.
+pub struct SharedLanes<const W: usize> {
+    state: [[u64; 25]; W],
+    queue: [[u64; QUEUE]; W],
     /// Read and write counts; `tail - head` lanes are waiting.
-    head: [usize; 2],
-    tail: [usize; 2],
+    head: [usize; W],
+    tail: [usize; W],
 }
 
-impl Lanes for SharedLanes {
+impl<const W: usize> Lanes for SharedLanes<W> {
     fn new() -> Box<Self> {
         Box::new(Self {
-            state: [[0; 2]; 25],
-            queue: [[0; QUEUE]; 2],
-            head: [0; 2],
-            tail: [0; 2],
+            state: [[0; 25]; W],
+            queue: [[0; QUEUE]; W],
+            head: [0; W],
+            tail: [0; W],
         })
     }
 
     /// Also drops the slot's unread lanes, which belong to its previous seed.
     fn reset(&mut self, slot: usize, seed: &Seed) {
-        let mut absorbed = absorb(seed);
-        for (pair, &lane) in self.state.iter_mut().zip(&absorbed) {
-            pair[slot] = lane;
-        }
-        absorbed.zeroize();
+        self.state[slot] = absorb(seed);
         self.head[slot] = self.tail[slot];
     }
 
@@ -296,30 +332,31 @@ impl Lanes for SharedLanes {
     }
 }
 
-impl SharedLanes {
+impl<const W: usize> SharedLanes<W> {
     #[inline(never)]
     fn refill(&mut self, slot: usize) {
-        let other = 1 - slot;
-        if self.tail[other] - self.head[other] + RATE_LANES <= QUEUE {
-            keccak2::permute_both(&mut self.state);
-            self.push(0);
-            self.push(1);
+        if (0..W).all(|s| self.tail[s] - self.head[s] + RATE_LANES <= QUEUE) {
+            keccak::permute(&mut self.state);
+            (0..W).for_each(|s| self.push(s));
         } else {
-            // The partner has two polynomials waiting: advance this slot alone.
-            keccak2::permute_one(&mut self.state, slot);
+            // Another slot has two polynomials waiting: advance this one alone.
+            keccak::permute(std::slice::from_mut(&mut self.state[slot]));
             self.push(slot);
         }
     }
 
     fn push(&mut self, slot: usize) {
-        for pair in &self.state[..RATE_LANES] {
-            self.queue[slot][self.tail[slot] % QUEUE] = pair[slot];
-            self.tail[slot] += 1;
-        }
+        let queue = &mut self.queue[slot];
+        let start = self.tail[slot] % QUEUE;
+        // The block may wrap around the end of the queue.
+        let (first, rest) = self.state[slot][..RATE_LANES].split_at(RATE_LANES.min(QUEUE - start));
+        queue[start..start + first.len()].copy_from_slice(first);
+        queue[..rest.len()].copy_from_slice(rest);
+        self.tail[slot] += RATE_LANES;
     }
 }
 
-impl Drop for SharedLanes {
+impl<const W: usize> Drop for SharedLanes<W> {
     fn drop(&mut self) {
         self.state.zeroize();
         self.queue.zeroize();
@@ -415,77 +452,56 @@ mod tests {
         }
     }
 
-    fn reproduces_shake256<L: Lanes>() {
+    fn reproduces_shake256<L: Lanes>(slots: usize) {
         let shake = |byte| {
             let mut shake = SHAKE256::new();
             shake.inject(&[byte; FALCON_KEYGEN_SEED_SIZE]).unwrap();
             shake.flip().unwrap();
             shake
         };
-        let mut expected = [shake(0x5a), shake(0xa5)];
         let mut lanes = L::new();
-        lanes.reset(0, &[0x5a; FALCON_KEYGEN_SEED_SIZE]);
-        lanes.reset(1, &[0xa5; FALCON_KEYGEN_SEED_SIZE]);
-        let read = |lanes: &mut L, expected: &mut [SHAKE256; 2], slot: usize, count| {
+        let mut expected: Vec<_> = (0..slots)
+            .map(|slot| {
+                let byte = 0x5a + slot as u8;
+                lanes.reset(slot, &[byte; FALCON_KEYGEN_SEED_SIZE]);
+                shake(byte)
+            })
+            .collect();
+        let read = |lanes: &mut L, expected: &mut [SHAKE256], slot: usize, count| {
             for _ in 0..count {
                 let mut bytes = [0; 8];
                 expected[slot].extract(&mut bytes).unwrap();
                 assert_eq!(lanes.next(slot), u64::from_le_bytes(bytes));
             }
         };
-        // Uneven reads, then enough from one slot to fill a shared partner queue.
-        read(&mut lanes, &mut expected, 0, 3);
-        read(&mut lanes, &mut expected, 1, 50);
+        // Uneven reads, then enough from one slot to fill every other queue.
+        for slot in 0..slots {
+            read(&mut lanes, &mut expected, slot, 3 + 47 * slot);
+        }
         read(&mut lanes, &mut expected, 0, 2 * QUEUE);
-        read(&mut lanes, &mut expected, 1, QUEUE + 100);
-        // Reseeding one slot mid-stream leaves the other intact.
+        for slot in 1..slots {
+            read(&mut lanes, &mut expected, slot, QUEUE + 100);
+        }
+        // Reseeding one slot mid-stream leaves the others intact.
         lanes.reset(0, &[0x00; FALCON_KEYGEN_SEED_SIZE]);
         expected[0] = shake(0x00);
-        read(&mut lanes, &mut expected, 0, 300);
-        read(&mut lanes, &mut expected, 1, 40);
-    }
-
-    #[test]
-    fn both_lane_sources_reproduce_each_shake256_stream() {
-        reproduces_shake256::<SharedLanes>();
-        reproduces_shake256::<SeparateLanes>();
-    }
-
-    #[test]
-    fn both_pipelines_yield_the_same_candidates() {
-        let mut shared = Pipeline::<SharedLanes>::new();
-        let mut separate = Pipeline::<SeparateLanes>::new();
-        let counter = |mut next: u8| {
-            move |seed: &mut Seed| {
-                *seed = [next; FALCON_KEYGEN_SEED_SIZE];
-                next = next.wrapping_add(1);
-                Ok(())
-            }
-        };
-        let (mut a, mut b) = (counter(100), counter(100));
-        let (mut seed_a, mut seed_b) = ([0; FALCON_KEYGEN_SEED_SIZE], [0; FALCON_KEYGEN_SEED_SIZE]);
-        let (mut public_a, mut public_b) = ([0; VRFY_KEY_SIZE_512], [0; VRFY_KEY_SIZE_512]);
-        for _ in 0..8 {
-            shared.next(&mut a, &mut seed_a, &mut public_a).unwrap();
-            separate.next(&mut b, &mut seed_b, &mut public_b).unwrap();
-            assert_eq!((seed_a, public_a), (seed_b, public_b));
+        for slot in 0..slots {
+            read(&mut lanes, &mut expected, slot, 300 - 40 * slot);
         }
     }
 
-    /// SHA-256 over `seed || public key` for the first `count` previews, in
-    /// completion order, with seed i = SHA-384(LE64(i)) supplied in request order.
+    #[test]
+    fn every_lane_source_reproduces_each_shake256_stream() {
+        reproduces_shake256::<SharedLanes<4>>(4);
+        reproduces_shake256::<SharedLanes<2>>(2);
+        reproduces_shake256::<SeparateLanes>(2);
+    }
+
+    /// SHA-256 over `seed || public key` for the first `count` seeds.
     fn mapping_digest(preview: &mut Preview, count: usize) -> String {
-        use sha2::{Digest, Sha256, Sha384};
-        let mut next = 0u64;
-        let mut fresh = |seed: &mut Seed| {
-            seed.copy_from_slice(&Sha384::digest(next.to_le_bytes()));
-            next += 1;
-            Ok(())
-        };
-        let (mut seed, mut public) = ([0; FALCON_KEYGEN_SEED_SIZE], [0; VRFY_KEY_SIZE_512]);
+        use sha2::{Digest, Sha256};
         let mut digest = Sha256::new();
-        for _ in 0..count {
-            preview.next(&mut fresh, &mut seed, &mut public).unwrap();
+        for (seed, public) in numbered(preview, count) {
             digest.update(seed);
             digest.update(public);
         }
@@ -494,35 +510,48 @@ mod tests {
 
     #[test]
     fn preview_mapping_is_unchanged() {
-        // The first 256 records of the anchored 8,192-record run below.
+        // Computed with the v0.2.3 pipelines.
         for mut preview in [
-            Preview::Shared(Pipeline::new()),
+            Preview::Four(Pipeline::new()),
+            Preview::Two(Pipeline::new()),
             Preview::Separate(Pipeline::new()),
         ] {
             assert_eq!(
                 mapping_digest(&mut preview, 256),
-                "25bddd84feaabc31a33f886662f99ef334db8e6b73374bb609df8bdb02592d29"
+                "85bc4896c28004f618299cac385f70ae55e08b64b2fd72dd2759df7c022f0860"
             );
         }
     }
 
     /// Fixed-work benchmark: `cargo test --release -- --ignored --show-output`.
+    /// The second run shows what sharing permutations gains on this CPU.
     #[test]
     #[ignore = "release-mode benchmark"]
     fn preview_mapping_benchmark() {
         const RECORDS: usize = 8192;
-        let start = std::time::Instant::now();
-        let digest = mapping_digest(&mut Preview::new(), RECORDS);
-        let elapsed = start.elapsed().as_secs_f64();
-        // Measured on the two-slot pipeline at b058549.
-        assert_eq!(
-            digest,
-            "2d5aedb6804ae1aea9a041266889c282c8a83c5f71ad6e66e5949d3b6d544205"
+        let selected = Preview::new();
+        let name = format!(
+            "{} slots, {} per permutation",
+            selected.slots(),
+            keccak::width()
         );
-        println!(
-            "{RECORDS} previews in {elapsed:.3} s, {:.0} previews/s on one thread",
-            RECORDS as f64 / elapsed
-        );
+        for (name, mut preview) in [
+            (name.as_str(), selected),
+            ("separate states", Preview::Separate(Pipeline::new())),
+        ] {
+            let start = std::time::Instant::now();
+            let digest = mapping_digest(&mut preview, RECORDS);
+            let elapsed = start.elapsed().as_secs_f64();
+            // Computed with the v0.2.3 pipelines.
+            assert_eq!(
+                digest,
+                "ddb49ec43a82487977c04f5b6febd4ec19a0996cf44ec26c3b30c249d1fb0ce7"
+            );
+            println!(
+                "{RECORDS} previews in {elapsed:.3} s, {:.0} previews/s on one thread ({name})",
+                RECORDS as f64 / elapsed
+            );
+        }
     }
 
     #[test]

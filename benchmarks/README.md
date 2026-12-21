@@ -93,8 +93,8 @@ cargo test --release --locked --bin tdc-vanity fixed_work_search -- --ignored --
 ## Comparing full key generation with Core
 
 The [test probe](core-keygen.rs) compares both serialized keys byte for byte
-and checks the full integer NTRU equation. It takes the first 2,048 previews
-using the same public seed sequence as the worker fixture. It also pins the
+and checks the full integer NTRU equation. It takes the first 2,048 seeds
+of the public sequence in the worker fixture, in seed order. It also pins the
 digest of the **full** public keys and the count of preview disagreements.
 The 34 disagreements on this corpus must be discarded by the worker. They
 are distinct from a disagreement between the two full generators, which

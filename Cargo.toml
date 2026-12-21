@@ -2,15 +2,14 @@
 name = "tdc-vanity"
 version = "0.2.3"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.89"
 license = "AGPL-3.0-or-later"
 publish = false
 description = "Parallel mainnet Tidecoin P2SH-P2WPKH vanity address generator"
 
 [features]
-default = ["arm-sha3", "arm-neon", "arm-sha2"]
+default = ["arm-neon", "arm-sha2"]
 arm-sha2 = []
-arm-sha3 = ["keccak/asm"]
 arm-neon = []
 portable = ["tide-fn-dsa-kgen/no_avx2", "tide-fn-dsa-sign/no_avx2", "tide-fn-dsa-vrfy/no_avx2"]
 
@@ -18,7 +17,7 @@ portable = ["tide-fn-dsa-kgen/no_avx2", "tide-fn-dsa-sign/no_avx2", "tide-fn-dsa
 bs58 = { version = "0.5.1", default-features = false, features = ["check"] }
 clap = { version = "4.6", default-features = false, features = ["derive", "std", "help", "usage", "error-context"] }
 getrandom = "0.4"
-keccak = "0.1.6"
+keccak = { version = "0.2.3", features = ["parallel"] }
 ripemd = "0.2"
 sha2 = { version = "0.11", features = ["zeroize"] }
 tempfile = "3.27"

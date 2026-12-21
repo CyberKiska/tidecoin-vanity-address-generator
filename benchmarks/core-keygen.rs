@@ -3,8 +3,7 @@
 #[cfg(test)]
 mod core_keygen {
     use super::*;
-    use crate::preview::{Preview, Seed};
-    use sha2::Sha384;
+    use crate::preview::{Preview, numbered};
 
     unsafe extern "C" {
         fn pqclean_ref_keygen_seeded_512(
@@ -18,21 +17,11 @@ mod core_keygen {
     #[test]
     fn differential() {
         let mut generator = KeyPairGenerator512::default();
-        let mut preview = Preview::new();
-        let mut next = 0u64;
-        let mut fresh = |seed: &mut Seed| {
-            seed.copy_from_slice(&Sha384::digest(next.to_le_bytes()));
-            next += 1;
-            Ok(())
-        };
-        let mut seed = [0u8; 48];
-        let mut predicted = [0u8; 897];
         let mut public = [0u8; 897];
         let mut secret = Zeroizing::new([0u8; 1281]);
         let mut retries = 0;
         let mut digest = Sha256::new();
-        for i in 0..2048 {
-            preview.next(&mut fresh, &mut seed, &mut predicted).unwrap();
+        for (i, (seed, predicted)) in numbered(&mut Preview::new(), 2048).into_iter().enumerate() {
             let pair = KeyPair::from_seed(&mut generator, &seed).unwrap();
             // SAFETY: the C wrapper reads 48 seed bytes, writes 897 and 1281
             // bytes into disjoint buffers and retains no pointers.
@@ -56,7 +45,7 @@ mod core_keygen {
         assert_eq!(retries, 34);
         assert_eq!(
             hex::encode(digest.finalize()),
-            "edf5133aea9da57ccc669244c9ea1aa85c2ee35c3cf5cc56df73465a524d77c4"
+            "0a70274bdd07943bacdbc15eee7fa9c0d9f76368de2cfff0d0a1ec6dd2429d8c"
         );
     }
 }
