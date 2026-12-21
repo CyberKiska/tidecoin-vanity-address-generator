@@ -348,10 +348,14 @@ impl<const W: usize> SharedLanes<W> {
     fn push(&mut self, slot: usize) {
         let queue = &mut self.queue[slot];
         let start = self.tail[slot] % QUEUE;
-        // The block may wrap around the end of the queue.
-        let (first, rest) = self.state[slot][..RATE_LANES].split_at(RATE_LANES.min(QUEUE - start));
-        queue[start..start + first.len()].copy_from_slice(first);
-        queue[..rest.len()].copy_from_slice(rest);
+        let block = &self.state[slot][..RATE_LANES];
+        if start <= QUEUE - RATE_LANES {
+            queue[start..start + RATE_LANES].copy_from_slice(block);
+        } else {
+            let (first, rest) = block.split_at(QUEUE - start);
+            queue[start..].copy_from_slice(first);
+            queue[..rest.len()].copy_from_slice(rest);
+        }
         self.tail[slot] += RATE_LANES;
     }
 }
@@ -495,6 +499,22 @@ mod tests {
         reproduces_shake256::<SharedLanes<4>>(4);
         reproduces_shake256::<SharedLanes<2>>(2);
         reproduces_shake256::<SeparateLanes>(2);
+    }
+
+    #[test]
+    fn queue_push_handles_an_exact_fit_and_every_wrap() {
+        let mut lanes = SharedLanes::<4>::new();
+        lanes.state[3] = std::array::from_fn(|i| i as u64 + 1);
+        for start in QUEUE - RATE_LANES..QUEUE {
+            lanes.head[3] = start;
+            lanes.tail[3] = start;
+            lanes.push(3);
+            assert_eq!(lanes.tail[3], start + RATE_LANES);
+            for expected in 1..=RATE_LANES {
+                assert_eq!(lanes.next(3), expected as u64, "start {start}");
+            }
+            assert_eq!(lanes.head[3], lanes.tail[3]);
+        }
     }
 
     /// SHA-256 over `seed || public key` for the first `count` seeds.
