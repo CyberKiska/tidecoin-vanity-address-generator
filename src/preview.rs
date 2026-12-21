@@ -20,11 +20,11 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::keccak2::{self, State2};
 use crate::protocol::Public;
 
+mod fft;
 mod ntt;
 
 const LOGN: u32 = FN_DSA_LOGN_512;
 const N: usize = 1 << LOGN;
-const Q: f64 = crate::protocol::Q as f64;
 
 // Falcon's CDT for sigma = 1.17 * sqrt(q / 2048), as in Core and tide-fn-dsa.
 const GAUSS: [u64; 27] = [
@@ -108,10 +108,6 @@ impl Preview {
 }
 
 pub struct Pipeline<L: Lanes> {
-    /// exp(i pi k / N) maps the roots of x^N + 1 onto those of x^N - 1.
-    twist: [(f64, f64); N],
-    /// exp(2 i pi k / N) for the radix-2 butterflies.
-    roots: [(f64, f64); N / 2],
     lanes: Box<L>,
     phase: [Phase; 2],
     seeds: [Seed; 2],
@@ -122,13 +118,7 @@ pub struct Pipeline<L: Lanes> {
 
 impl<L: Lanes> Pipeline<L> {
     fn new() -> Self {
-        let unit = |turns: f64| {
-            let (sin, cos) = (turns * std::f64::consts::TAU).sin_cos();
-            (cos, sin)
-        };
         Self {
-            twist: std::array::from_fn(|k| unit(k as f64 / (2 * N) as f64)),
-            roots: std::array::from_fn(|k| unit(k as f64 / N as f64)),
             lanes: L::new(),
             phase: [Phase::NeedsSeed; 2],
             seeds: [[0; FALCON_KEYGEN_SEED_SIZE]; 2],
@@ -180,7 +170,7 @@ impl<L: Lanes> Pipeline<L> {
         // Rejected pairs are discarded, so these tests need not be constant time.
         let in_range = f.iter().chain(g).all(|&x| (-31..=31).contains(&x));
         let norm: i32 = f.iter().chain(g).map(|&x| x as i32 * x as i32).sum();
-        if !in_range || norm >= 16823 || !self.orthogonal_norm_ok(f, g) {
+        if !in_range || norm >= 16823 || !fft::orthogonal_norm_ok(f, g) {
             return false;
         }
         let mut h = Zeroizing::new([0u16; N]);
@@ -191,53 +181,6 @@ impl<L: Lanes> Pipeline<L> {
         public[0] = LOGN as u8;
         codec::modq_encode(&h[..], &mut public[1..]).expect("h has N coefficients below q");
         true
-    }
-
-    /// PQClean requires ||q (adj f, adj g) / (f adj f + g adj g)||^2 < 1.17^2 q.
-    /// By Parseval that squared norm equals q^2 / N times the sum, over the N
-    /// roots of x^N + 1, of 1 / (|f|^2 + |g|^2). Rounding differences can affect
-    /// which pair passes near the bound. The worker discards a match if the
-    /// full Rust generator returns a different public key.
-    fn orthogonal_norm_ok(&self, f: &[i8; N], g: &[i8; N]) -> bool {
-        let mut values = Zeroizing::new([[0.0; N]; 4]);
-        let [f_re, f_im, g_re, g_im] = &mut *values;
-        self.evaluate(f, f_re, f_im);
-        self.evaluate(g, g_re, g_im);
-        let sum: f64 = (0..N)
-            .map(|m| {
-                1.0 / (f_re[m] * f_re[m]
-                    + f_im[m] * f_im[m]
-                    + g_re[m] * g_re[m]
-                    + g_im[m] * g_im[m])
-            })
-            .sum();
-        // Core's fpr_bnorm_max, 16822.4121.
-        sum * Q * Q / (N as f64) < f64::from_bits(4670353323383631276)
-    }
-
-    /// Evaluates a at every root of x^N + 1: twist, then a radix-2 DFT.
-    fn evaluate(&self, a: &[i8; N], re: &mut [f64; N], im: &mut [f64; N]) {
-        for (k, &coef) in a.iter().enumerate() {
-            let j = k.reverse_bits() >> (usize::BITS - LOGN);
-            let (cos, sin) = self.twist[k];
-            (re[j], im[j]) = (coef as f64 * cos, coef as f64 * sin);
-        }
-        let mut half = 1;
-        while half < N {
-            let step = N / (2 * half);
-            for start in (0..N).step_by(2 * half) {
-                for k in 0..half {
-                    let (cos, sin) = self.roots[k * step];
-                    let (top, bottom) = (start + k, start + k + half);
-                    let x_re = re[bottom] * cos - im[bottom] * sin;
-                    let x_im = re[bottom] * sin + im[bottom] * cos;
-                    (re[bottom], im[bottom]) = (re[top] - x_re, im[top] - x_im);
-                    re[top] += x_re;
-                    im[top] += x_im;
-                }
-            }
-            half *= 2;
-        }
     }
 }
 
