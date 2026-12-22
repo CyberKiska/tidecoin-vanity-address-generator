@@ -173,25 +173,33 @@ fn in_seed_order(
     panic!("missing preview indexes {missing:?}");
 }
 
+/// Yield the next completed record from a precomputed fixture.
+#[cfg(test)]
+fn fixture_completions(
+    preview: &mut Preview,
+    seeds: &[Seed],
+) -> impl Iterator<Item = (Seed, Public)> {
+    let mut inputs = seeds.iter().copied();
+    let mut fresh = move |seed: &mut Seed| {
+        *seed = inputs
+            .next()
+            .expect("preview exhausted the fixture seed budget");
+        Ok(())
+    };
+    std::iter::repeat_with(move || {
+        let (mut seed, mut public) = ([0; FALCON_KEYGEN_SEED_SIZE], [0; VRFY_KEY_SIZE_512]);
+        preview.next(&mut fresh, &mut seed, &mut public).unwrap();
+        (seed, public)
+    })
+}
+
 /// The previews of seeds 0 to `count - 1` in seed order, where seed i is
 /// SHA-384 of i as a little-endian u64. Pipelines with different slot counts
 /// finish the same seeds in different orders.
 #[cfg(test)]
 pub fn numbered(preview: &mut Preview, count: usize) -> Vec<(Seed, Public)> {
     let seeds = fixture_seeds(count, preview.slots());
-    let mut inputs = seeds.iter().copied();
-    let mut fresh = |seed: &mut Seed| {
-        *seed = inputs
-            .next()
-            .expect("preview exhausted the fixture seed budget");
-        Ok(())
-    };
-    let completed = std::iter::repeat_with(|| {
-        let (mut seed, mut public) = ([0; FALCON_KEYGEN_SEED_SIZE], [0; VRFY_KEY_SIZE_512]);
-        preview.next(&mut fresh, &mut seed, &mut public).unwrap();
-        (seed, public)
-    });
-    in_seed_order(&seeds, count, completed)
+    in_seed_order(&seeds, count, fixture_completions(preview, &seeds))
 }
 
 pub struct Pipeline<L: Lanes, const W: usize> {
@@ -603,11 +611,11 @@ mod tests {
         in_seed_order(&seeds, 2, completed);
     }
 
-    /// SHA-256 over `seed || public key` for the first `count` seeds.
-    fn mapping_digest(preview: &mut Preview, count: usize) -> String {
+    /// SHA-256 over `seed || public key` in seed order.
+    fn mapping_digest(records: &[(Seed, Public)]) -> String {
         use sha2::{Digest, Sha256};
         let mut digest = Sha256::new();
-        for (seed, public) in numbered(preview, count) {
+        for (seed, public) in records {
             digest.update(seed);
             digest.update(public);
         }
@@ -623,40 +631,46 @@ mod tests {
             Preview::Separate(Pipeline::new()),
         ] {
             assert_eq!(
-                mapping_digest(&mut preview, 256),
+                mapping_digest(&numbered(&mut preview, 256)),
                 "85bc4896c28004f618299cac385f70ae55e08b64b2fd72dd2759df7c022f0860"
             );
         }
     }
 
-    /// Fixed-work benchmark: `cargo test --release -- --ignored --show-output`.
-    /// The second run shows what sharing permutations gains on this CPU.
+    /// Time exactly RECORDS completions, then check the seed-ordered fixture.
     #[test]
     #[ignore = "release-mode benchmark"]
     fn preview_mapping_benchmark() {
         const RECORDS: usize = 8192;
-        let selected = Preview::new();
-        let name = format!(
-            "{} slots, {} per permutation",
-            selected.slots(),
-            keccak::width()
-        );
-        for (name, mut preview) in [
-            (name.as_str(), selected),
-            ("separate states", Preview::Separate(Pipeline::new())),
-        ] {
+        let measure = |name: &str, mut preview: Preview| {
+            let slots = preview.slots();
+            let seeds = fixture_seeds(RECORDS, slots);
+            let mut completed = fixture_completions(&mut preview, &seeds);
+            let mut output = vec![([0; FALCON_KEYGEN_SEED_SIZE], [0; VRFY_KEY_SIZE_512]); RECORDS];
+
             let start = std::time::Instant::now();
-            let digest = mapping_digest(&mut preview, RECORDS);
+            for record in &mut output {
+                *record = completed.next().unwrap();
+            }
             let elapsed = start.elapsed().as_secs_f64();
-            // Computed with the v0.2.3 pipelines.
+
+            // Reuse the timed output. A few early seeds may still be in flight.
+            let ordered = in_seed_order(&seeds, RECORDS, output.into_iter().chain(completed));
             assert_eq!(
-                digest,
+                mapping_digest(&ordered),
                 "ddb49ec43a82487977c04f5b6febd4ec19a0996cf44ec26c3b30c249d1fb0ce7"
             );
             println!(
-                "{RECORDS} previews in {elapsed:.3} s, {:.0} previews/s on one thread ({name})",
-                RECORDS as f64 / elapsed
+                "{RECORDS} previews in {elapsed:.3} s, {:.0} previews/s on one thread ({name}, {}, {slots} slots)",
+                RECORDS as f64 / elapsed,
+                keccak::backend_name()
             );
+        };
+        let selected = Preview::new();
+        let grouped = !matches!(selected, Preview::Separate(_));
+        measure("selected", selected);
+        if grouped {
+            measure("separate states", Preview::Separate(Pipeline::new()));
         }
     }
 

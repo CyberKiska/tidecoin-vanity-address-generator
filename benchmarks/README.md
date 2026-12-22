@@ -90,6 +90,28 @@ cargo test --release --locked --bin tdc-vanity fixed_work_search -- --ignored --
   checks exercise export separately. A faster digest or a shorter random
   search alone does not qualify a build for a performance tag.
 
+## Preview throughput
+
+```sh
+cargo test --release --locked --bin tdc-vanity preview_mapping_benchmark -- --ignored --nocapture --test-threads=1
+```
+
+The benchmark prepares the SHA-384 seed sequence and output storage first.
+It times 8,192 calls to the preview pipeline, including saving each result.
+The timer stops before collecting any remaining early seeds, restoring
+seed order and checking the v0.2.3 digest. The fixture allows up to 64
+extra completions and rejects duplicate or missing seeds.
+
+The first measurement uses the selected backend and reports its name and
+slot count. With parallel Keccak a second measurement uses two slots with
+separate permutations from the same crate. This comparison includes the
+cost of scheduling and queueing. Software Keccak already uses separate
+permutations, so it runs once.
+
+For comparisons across revisions, run `fixed_work_search` in each build
+and the paired CLI workloads above. The v0.2.3 preview timer includes
+fixture generation and digest work, so its rates use a different basis.
+
 ## Comparing full key generation with Core
 
 The [test probe](core-keygen.rs) compares both serialized keys byte for byte
