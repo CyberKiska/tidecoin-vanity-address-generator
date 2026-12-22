@@ -120,29 +120,79 @@ impl Preview {
     }
 }
 
+/// A fixture budget for seeds that finish ahead of the last wanted seed.
+/// The allowance applies only to the fixed test corpora.
+#[cfg(test)]
+const DRAIN_ALLOWANCE: usize = 64;
+
+#[cfg(test)]
+fn fixture_seeds(count: usize, slots: usize) -> Vec<Seed> {
+    use sha2::{Digest, Sha384};
+    // Allow for both extra completions and seeds still in flight.
+    (0..count + DRAIN_ALLOWANCE + slots)
+        .map(|i| Sha384::digest((i as u64).to_le_bytes()).into())
+        .collect()
+}
+
+/// Collect only the requested records. Removing every completed seed from
+/// the index catches duplicates even among the extra records.
+#[cfg(test)]
+fn in_seed_order(
+    seeds: &[Seed],
+    count: usize,
+    completed: impl Iterator<Item = (Seed, Public)>,
+) -> Vec<(Seed, Public)> {
+    if count == 0 {
+        return Vec::new();
+    }
+    let mut pending: std::collections::HashMap<_, _> = seeds
+        .iter()
+        .copied()
+        .enumerate()
+        .map(|(i, s)| (s, i))
+        .collect();
+    let mut records: Vec<_> = seeds[..count]
+        .iter()
+        .map(|&seed| (seed, [0; VRFY_KEY_SIZE_512]))
+        .collect();
+    let mut remaining = count;
+    for (seed, public) in completed.take(count + DRAIN_ALLOWANCE) {
+        let index = pending
+            .remove(&seed)
+            .expect("duplicate or unknown preview seed");
+        if index < count {
+            records[index].1 = public;
+            remaining -= 1;
+            if remaining == 0 {
+                return records;
+            }
+        }
+    }
+    let missing: Vec<_> = (0..count)
+        .filter(|&i| pending.contains_key(&seeds[i]))
+        .collect();
+    panic!("missing preview indexes {missing:?}");
+}
+
 /// The previews of seeds 0 to `count - 1` in seed order, where seed i is
 /// SHA-384 of i as a little-endian u64. Pipelines with different slot counts
 /// finish the same seeds in different orders.
 #[cfg(test)]
 pub fn numbered(preview: &mut Preview, count: usize) -> Vec<(Seed, Public)> {
-    use sha2::{Digest, Sha384};
-    let numbered_seed = |i: usize| -> Seed { Sha384::digest((i as u64).to_le_bytes()).into() };
-    let mut requested = 0;
+    let seeds = fixture_seeds(count, preview.slots());
+    let mut inputs = seeds.iter().copied();
     let mut fresh = |seed: &mut Seed| {
-        *seed = numbered_seed(requested);
-        requested += 1;
+        *seed = inputs
+            .next()
+            .expect("preview exhausted the fixture seed budget");
         Ok(())
     };
-    let mut done = std::collections::HashMap::new();
-    let (mut seed, mut public) = ([0; FALCON_KEYGEN_SEED_SIZE], [0; VRFY_KEY_SIZE_512]);
-    let wanted: Vec<Seed> = (0..count).map(numbered_seed).collect();
-    let mut missing: std::collections::HashSet<_> = wanted.iter().copied().collect();
-    while !missing.is_empty() {
+    let completed = std::iter::repeat_with(|| {
+        let (mut seed, mut public) = ([0; FALCON_KEYGEN_SEED_SIZE], [0; VRFY_KEY_SIZE_512]);
         preview.next(&mut fresh, &mut seed, &mut public).unwrap();
-        missing.remove(&seed);
-        done.insert(seed, public);
-    }
-    wanted.into_iter().map(|seed| (seed, done[&seed])).collect()
+        (seed, public)
+    });
+    in_seed_order(&seeds, count, completed)
 }
 
 pub struct Pipeline<L: Lanes, const W: usize> {
@@ -515,6 +565,43 @@ mod tests {
             }
             assert_eq!(lanes.head[3], lanes.tail[3]);
         }
+    }
+
+    #[test]
+    fn fixture_orders_requested_seeds_and_ignores_extra_records() {
+        let seeds = fixture_seeds(2, 4);
+        let completed = [1, 3, 2, 0]
+            .into_iter()
+            .map(|i| (seeds[i], [i as u8; VRFY_KEY_SIZE_512]));
+        let records = in_seed_order(&seeds, 2, completed);
+        assert_eq!(
+            records,
+            [
+                (seeds[0], [0; VRFY_KEY_SIZE_512]),
+                (seeds[1], [1; VRFY_KEY_SIZE_512])
+            ]
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "duplicate or unknown preview seed")]
+    fn fixture_rejects_a_duplicate_before_the_last_seed() {
+        let seeds = fixture_seeds(2, 2);
+        let completed = [0, 0, 1]
+            .into_iter()
+            .map(|i| (seeds[i], [0; VRFY_KEY_SIZE_512]));
+        in_seed_order(&seeds, 2, completed);
+    }
+
+    #[test]
+    #[should_panic(expected = "missing preview indexes [1]")]
+    fn fixture_bounds_the_wait_for_a_missing_seed() {
+        let seeds = fixture_seeds(2, 4);
+        // Even if later seeds keep finishing, fail at the drain budget.
+        let completed = (0..)
+            .filter(|&i| i != 1)
+            .map(|i| (seeds[i], [0; VRFY_KEY_SIZE_512]));
+        in_seed_order(&seeds, 2, completed);
     }
 
     /// SHA-256 over `seed || public key` for the first `count` seeds.
