@@ -8,8 +8,8 @@
 //! pair, full keygen continues with a later pair. Regenerate a match with the
 //! full Rust generator and compare the public keys before using it.
 //!
-//! Keccak dominates the remaining work, so several seeds are previewed side by
-//! side. With AVX2 or ARMv8 SHA3, every permutation advances all their streams.
+//! Keccak dominates the remaining work. On supporting CPUs the preview groups
+//! independent SHAKE256 streams while their queues have room for another block.
 
 use std::io;
 
@@ -75,9 +75,8 @@ enum Phase {
     Ready,
 }
 
-/// Previews as many seeds side by side as the CPU has Keccak states per
-/// permutation, so that each one advances every SHAKE256 stream. Without such a
-/// permutation each stream keeps its own state, which avoids queueing lanes.
+/// Use the backend's parallel width, or two separate streams without queues
+/// when the backend can permute only one state at a time.
 /// The number of slots changes the order of the previews, never a seed's key.
 #[allow(clippy::large_enum_variant, reason = "one value per worker thread")]
 pub enum Preview {
@@ -344,8 +343,8 @@ impl Drop for SeparateLanes {
     }
 }
 
-/// All streams share each permutation, which also queues the new block of
-/// each, so a slot never loses lanes it has not read.
+/// Queue one block per stream after a shared permutation. When another queue
+/// lacks room, advance only the stream that ran out.
 pub struct SharedLanes<const W: usize> {
     state: [[u64; 25]; W],
     queue: [[u64; QUEUE]; W],

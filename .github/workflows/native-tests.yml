@@ -80,6 +80,46 @@ jobs:
         run: rustup run "$TDC_RUST" cargo fmt --all -- --check
       - name: Clippy
         run: rustup run "$TDC_RUST" cargo clippy --locked --target "$TDC_TARGET" --all-targets -- -D warnings
+      - name: Identify the native Keccak backend and exercise supported x86 variants
+        run: |
+          # Probe the runner independently of RustCrypto. Only the forced
+          # test builds below get target features, never the dispatch tests.
+          cpu=$(rustup run "$TDC_RUST" rustc --target "$TDC_TARGET" -C target-cpu=native --print cfg | tr -d '\r')
+          has_features() {
+            local feature
+            for feature in "$@"; do
+              grep -Fxq "target_feature=\"$feature\"" <<< "$cpu" || return 1
+            done
+          }
+          test_keccak() {
+            TDC_TEST_KECCAK="$1" RUSTFLAGS="--cfg keccak_backend=\"$1\" -C target-feature=$2" \
+              rustup run "$TDC_RUST" cargo test --locked --release --target "$TDC_TARGET" \
+                --bin tdc-vanity -- --include-ignored --show-output preview::keccak:: \
+                every_lane_source_reproduces_each_shake256_stream preview_mapping_is_unchanged fixed_work_search
+          }
+          backend=soft
+          if [[ "$TDC_TARGET" == aarch64-* ]]; then
+            if has_features sha3; then backend=aarch64_sha3; fi
+          else
+            if has_features avx2 bmi1 bmi2; then
+              test_keccak avx2 +avx2,+bmi1,+bmi2
+              backend=avx2
+            else
+              echo 'SKIP Keccak AVX2 requires AVX2, BMI1 and BMI2'
+            fi
+            if has_features avx2 avx512f avx512vl; then
+              test_keccak avx512 +avx2,+avx512f,+avx512vl
+              # RustCrypto prefers AVX-512VL when both backends are available.
+              backend=avx512
+            else
+              echo 'SKIP Keccak AVX-512VL requires AVX2, AVX-512F and AVX-512VL'
+            fi
+            if [[ "$RUNNER_OS" == Linux && "$backend" == soft ]]; then
+              echo '::error::Linux x86-64 CI requires a four-state Keccak backend'
+              exit 1
+            fi
+          fi
+          echo "TDC_TEST_KECCAK=$backend" >> "$GITHUB_ENV"
       - name: Debug tests
         env:
           TDC_TEST_DEFAULT_ACL: ${{ runner.os == 'Linux' && '1' || '' }}
@@ -97,6 +137,7 @@ jobs:
         env:
           # sha2 and keccak select their software backends by cfg, not by feature.
           RUSTFLAGS: '--cfg sha2_backend="soft" --cfg keccak_backend="soft"'
+          TDC_TEST_KECCAK: soft
         run: rustup run "$TDC_RUST" cargo test --release --locked --target "$TDC_TARGET" --no-default-features --features portable -- --include-ignored --show-output
       - name: Test Arm SHA-256 and NEON independently
         if: matrix.target == 'aarch64-apple-darwin'
@@ -111,7 +152,7 @@ jobs:
           TDC_TEST_DEFAULT_ACL: '1'
         run: |
           rustup target add --toolchain "$TDC_RUST" x86_64-unknown-linux-musl
-          rustup run "$TDC_RUST" cargo test --locked --release --target x86_64-unknown-linux-musl -- --show-output
+          rustup run "$TDC_RUST" cargo test --locked --release --target x86_64-unknown-linux-musl -- --include-ignored --show-output
 
   wallet:
     name: Tidecoin Core wallet round trip
