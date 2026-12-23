@@ -1,0 +1,16 @@
+host,build,commit,backend,rounds,trials_per_s,previews_per_s
+Apple M1,v0.1.0,3482c5d7168d66448019b6f885a83fdb221150bf,two ARM SHA3 streams,2,2663.314,2809.826
+Apple M1,v0.1.1,a41805065b452c2ee085adb28624606b766c8f90,two ARM SHA3 streams,2,2630.725,2779.187
+Apple M1,v0.2.0,ed9f03ef23befc07463acfd78a2c156f43b0b094,two ARM SHA3 streams,2,765147.306,2818.183
+Apple M1,v0.2.1,655deff40d767fde43f1d7d4173cca5bdef821ea,two ARM SHA3 streams,2,979141.391,2808.797
+Apple M1,v0.2.2,3db2d0f820d0fe72d8064391061a1bcf74402980,two ARM SHA3 streams,2,1164553.159,2817.707
+Apple M1,v0.2.3,47c63d97d0d63dd641c9366c1bab74a2dc734038,two ARM SHA3 streams,2,1245990.747,3232.695
+Apple M1,aarch64_sha3,1aa1a8ec8e4eed6bc6289b9aaaba23020514d8be,"PASS Keccak: aarch64_sha3, width 2",2,1237271.06,3216.955
+Codespaces Xeon,v0.1.0,3482c5d7168d66448019b6f885a83fdb221150bf,separate states,2,794.188,776.617
+Codespaces Xeon,v0.1.1,a41805065b452c2ee085adb28624606b766c8f90,separate states,2,757.357,782.84
+Codespaces Xeon,v0.2.0,ed9f03ef23befc07463acfd78a2c156f43b0b094,separate states,2,394474.024,806.76
+Codespaces Xeon,v0.2.1,655deff40d767fde43f1d7d4173cca5bdef821ea,separate states,2,398439.972,805.825
+Codespaces Xeon,v0.2.2,3db2d0f820d0fe72d8064391061a1bcf74402980,separate states,2,409496.471,778.929
+Codespaces Xeon,v0.2.3,47c63d97d0d63dd641c9366c1bab74a2dc734038,separate states,2,388005.17,823.036
+Codespaces Xeon,avx2,1aa1a8ec8e4eed6bc6289b9aaaba23020514d8be,"PASS Keccak: avx2, width 4",2,529785.762,1922.316
+Codespaces Xeon,avx512,1aa1a8ec8e4eed6bc6289b9aaaba23020514d8be,"PASS Keccak: avx512, width 4",2,585154.509,2529.555

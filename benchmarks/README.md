@@ -1,5 +1,9 @@
 # Reproducing a performance comparison
 
+The [native Keccak comparison](keccak4/README.md) measures AVX2 and
+AVX-512VL on the same Xeon and ARM SHA3 on an Apple M1. It includes a
+common test fixture for revisions with different preview timers.
+
 Use the same computer, compiler, dependencies and power settings for each pair.
 Keep the machine free of other CPU-intensive work. Record OS and CPU, Rust and
 LLVM versions, build flags, executable digests and sample order. The [earlier
@@ -84,8 +88,8 @@ cargo test --release --locked --bin tdc-vanity fixed_work_search -- --ignored --
 - The ignored Rust test searches the same public sequence to trial 1,048,574
   for all three patterns. It checks the first hit, count, address, public-key
   digest and verified WIF path. It excludes process startup, file I/O and the
-  production seed source. The fixture comes from v0.2.0 and is only available
-  under `cfg(test)`.
+  production seed source. The target comes from v0.2.0. The bundled test
+  is available from v0.2.1 under `cfg(test)`.
 - The [correctness suite](../README.md#verification) and both Core wallet
   checks exercise export separately. A faster digest or a shorter random
   search alone does not qualify a build for a performance tag.

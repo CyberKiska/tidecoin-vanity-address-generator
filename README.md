@@ -78,6 +78,22 @@ Unix file creation requests mode `0600` subject to the process umask. The miner 
 
 ## Search performance
 
+On an Intel Xeon Platinum 8370C, four-state Keccak increased single-worker
+prefix throughput over v0.2.3 by **36.5% with AVX2** and **50.8% with
+AVX-512VL**. The Apple M1 retained its two-state SHA3 path and measured
+0.7% below v0.2.3. These are short, fixed-work measurements on two hosts.
+
+| CPU and selected backend | v0.2.3 trials/s | `1aa1a8e` trials/s | Change |
+| --- | ---: | ---: | ---: |
+| Xeon, AVX2 | 388,005 | 529,786 | +36.5% |
+| Xeon, AVX-512VL | 388,005 | 585,155 | +50.8% |
+| Apple M1, ARM SHA3 | 1,245,991 | 1,237,271 | −0.7% |
+
+Both Xeon rows share the same v0.2.3 baseline. The [Keccak comparison](benchmarks/keccak4/README.md)
+includes six tags, both rounds, preview rates and a separate check with
+automatic CPU detection. Each search trial checks an address. Up to 1,024
+trials can share one preview.
+
 The [paired CLI benchmark](benchmarks/README.md) times complete searches,
 including verification and the durable file write. The [M1 results](benchmarks/m1/README.md)
 separate that measurement from sustained search speed and easy-match latency.
