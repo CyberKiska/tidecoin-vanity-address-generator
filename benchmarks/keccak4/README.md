@@ -6,6 +6,9 @@ The result supports the existing backend preference on this CPU.
 On the M1, the old and new implementations both process two states.
 Their prefix rates differed by less than 1%.
 
+The [public hashing and matching measurements](stages.md) break down
+the work after each preview and test two changes to data copying.
+
 ## Tag comparison
 
 One worker, December 2026. Each rate divides total work by the sum of
