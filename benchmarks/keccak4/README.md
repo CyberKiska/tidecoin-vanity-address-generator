@@ -95,6 +95,8 @@ The Apple M1 used macOS 27.2.1 and Homebrew LLVM 23.1.7 without pinning,
 after an 89.5% idle sample. Compare builds within a host.
 
 From the repository root, use a fresh temporary directory for each build.
+These commands need a Git checkout containing the requested commits.
+The source ZIP includes the measurements and probes without Git history.
 With dependencies cached, this Bash example runs the default path. Set
 `ref` to a tag or commit from the table. On Linux, use the same available
 vCPU for all timed processes, for example by prefixing the final Cargo
