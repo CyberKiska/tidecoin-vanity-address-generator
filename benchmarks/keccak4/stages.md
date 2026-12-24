@@ -60,6 +60,87 @@ equivalent generic and dispatched paths on x86 should be treated as noise.
    repeatable improvement. The M1's existing paired path took about 25%
    less time than the generic one for the complete script hash.
 
+## Where to spend the next optimization effort
+
+The largest measured cost after a preview is computing the public script
+hash. To compare it with preview work, divide a billion by the
+[measured prefix rate](rates.csv) to get nanoseconds per trial. Estimate
+preview cost per trial by dividing a billion by the preview rate and then
+by 1,024. The fixture finishes two trials short of 1,024 full families.
+
+| Branch path | Prefix trial | Estimated preview per trial | Script hash | If hashing took 10% less time | If previews took 10% less time |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Xeon AVX2 | 1,888 ns | 508 ns | 1,217 ns | +6.9% | +2.8% |
+| Xeon AVX-512VL | 1,709 ns | 386 ns | 1,217 ns | +7.7% | +2.3% |
+| M1 ARM SHA3 | 808 ns | 304 ns | 490 ns | +6.5% | +3.9% |
+
+The last two columns are **hypothetical throughput changes**. For trial
+time T and stage time S, the rate ratio is `T / (T - 0.1 × S)` if all
+other costs stay fixed. The Xeon rows use the same script-hash estimate
+because the forced flags affected only the Keccak dependency. These
+measurements come from separate loops and sessions. They cannot be added
+to recover a CPU profile. The prefix timing includes the winning key's
+verification, while the stage loops use warm buffers and no winners.
+
+### x86-64
+
+1. **Measure two independent SHA-256 streams for long public inputs.**
+   The 898-byte identity alone took 747 ns per trial. The Xeon exposed
+   SHA-NI, and the locked `sha2` crate already checks for SHA and SSE4.1
+   at runtime. The opportunity is to overlap independent messages in
+   [`Rotations::script_hashes`](../../src/protocol.rs). Compare two pairs
+   against the existing four sequential hashes, with the same input
+   windows and digest outputs. The [ARM experiment](../m1/sha.md) shows
+   why to test long inputs separately from short scripts. Do not assume
+   its scheduling result transfers to a Xeon.
+2. **Inspect the existing four-lane RIPEMD-160 code generation.** Two
+   calls at 196 ns per input each are a substantial part of the complete
+   hash. The [array implementation](../../src/ripemd4.rs) permits LLVM
+   to vectorize, even though the function is named `scalar`. Check the
+   emitted instructions, register spills and transposition cost before
+   writing intrinsics. Compare alternatives at four lanes first so the
+   worker's cancellation and first-match semantics stay fixed.
+3. **Separate short suffix work.** Rejecting `1234` cost 150 ns, close
+   to the 141 ns checksum alone. A paired checksum implementation is
+   worth testing if the long-message experiment succeeds. A selective
+   prefix or seven-digit suffix usually avoids that work. Use a
+   four-character suffix workload to evaluate it.
+
+### ARM
+
+1. **Keep paired SHA-256 as the baseline.** The 490 ns complete hash
+   already benefits from reading 13 blocks directly from the window.
+   The [earlier scheduling trials](../m1/sha.md#scheduling) found little
+   difference between several unrolling factors. A more focused test
+   would measure the cost of serializing paired SHA-256 output and
+   transposing it for four-lane NEON RIPEMD-160. Compare one conversion
+   at that boundary with the current store and reload, preserving byte
+   order and the existing single-key reference.
+2. **Investigate the small M1 difference before tuning the queue.**
+   The [paired fixed-work results](README.md#independent-runs-with-default-dispatch)
+   show a small slowdown. The isolated preview times differ by roughly
+   1.5 ns per trial, too little to attribute the entire difference to
+   Keccak. In a separate diagnostic build, count grouped refills,
+   single-stream refills and split copies on the public fixture. Compare
+   cycles per completion in uninstrumented builds before changing queue
+   capacity. The [earlier buffering tests](../m1/cpu/README.md) show that
+   larger buffers alone gave inconsistent results.
+
+### Checks before adopting a change
+
+Keep CPU detection and the portable fallback. Keep the production seed
+source, rejection rules, zeroization and final verification intact.
+Test only public candidate hashing on alternative fast paths. Check all
+lanes, unaligned inputs, first and last rotations, and the independent
+65,536-hash corpus. For changes to the preview, also compare SHAKE
+streams across reseeds and the ordered preview digest.
+
+Confirm a gain with the [fixed-work and paired CLI tests](../README.md)
+before changing defaults. Compare supported backends on the same host,
+include both short and long suffixes, and keep complete export timings
+separate from search throughput. A two-vCPU VM does not establish
+scaling on a physical multicore machine.
+
 ## Reproduce the stage measurements
 
 Use the [probe](stages.rs) only in a temporary checkout. It adds one test

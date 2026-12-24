@@ -94,6 +94,9 @@ includes six tags, both rounds, preview rates and a separate check with
 automatic CPU detection. Each search trial checks an address. Up to 1,024
 trials can share one preview.
 
+The [stage measurements and next experiments](benchmarks/keccak4/stages.md#where-to-spend-the-next-optimization-effort)
+point to public-key hashing as the largest remaining cost on both CPUs.
+
 The [paired CLI benchmark](benchmarks/README.md) times complete searches,
 including verification and the durable file write. The [M1 results](benchmarks/m1/README.md)
 separate that measurement from sustained search speed and easy-match latency.
