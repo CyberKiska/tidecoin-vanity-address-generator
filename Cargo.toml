@@ -10,6 +10,7 @@ description = "Parallel mainnet Tidecoin P2SH-P2WPKH vanity address generator"
 [features]
 default = ["arm-neon", "arm-sha2"]
 arm-sha2 = []
+x86-sha2 = []
 arm-neon = []
 portable = ["tide-fn-dsa-kgen/no_avx2", "tide-fn-dsa-sign/no_avx2", "tide-fn-dsa-vrfy/no_avx2"]
 

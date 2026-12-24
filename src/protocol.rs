@@ -17,12 +17,17 @@ use zeroize::Zeroizing;
 use crate::ripemd4;
 
 #[cfg(all(
-    target_arch = "aarch64",
-    target_endian = "little",
-    feature = "arm-sha2",
-    not(feature = "portable")
+    not(feature = "portable"),
+    any(
+        all(
+            target_arch = "aarch64",
+            target_endian = "little",
+            feature = "arm-sha2"
+        ),
+        all(target_arch = "x86_64", feature = "x86-sha2")
+    )
 ))]
-mod arm_sha2;
+mod paired_sha2;
 mod wif;
 
 pub const ALPHABET: &[u8; 58] = b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
@@ -256,14 +261,19 @@ impl Rotations {
         let bodies = std::array::from_fn(|lane| self.body(start + lane));
 
         #[cfg(all(
-            target_arch = "aarch64",
-            target_endian = "little",
-            feature = "arm-sha2",
-            not(feature = "portable")
+            not(feature = "portable"),
+            any(
+                all(
+                    target_arch = "aarch64",
+                    target_endian = "little",
+                    feature = "arm-sha2"
+                ),
+                all(target_arch = "x86_64", feature = "x86-sha2")
+            )
         ))]
-        if std::arch::is_aarch64_feature_detected!("sha2") {
-            // SAFETY: FEAT_SHA256 was just detected.
-            return unsafe { arm_sha2::script_hashes(bodies) };
+        if paired_sha2::available() {
+            // SAFETY: all features required by the paired backend were just checked.
+            return unsafe { paired_sha2::script_hashes(bodies) };
         }
 
         let keys = bodies.map(|body| {
@@ -395,14 +405,19 @@ pub fn checksum(hash: &ScriptHash) -> u32 {
 /// Checksums for four short postfix comparisons without a selective prefix.
 pub fn checksums(hashes: &[ScriptHash; ripemd4::LANES]) -> [u32; ripemd4::LANES] {
     #[cfg(all(
-        target_arch = "aarch64",
-        target_endian = "little",
-        feature = "arm-sha2",
-        not(feature = "portable")
+        not(feature = "portable"),
+        any(
+            all(
+                target_arch = "aarch64",
+                target_endian = "little",
+                feature = "arm-sha2"
+            ),
+            all(target_arch = "x86_64", feature = "x86-sha2")
+        )
     ))]
-    if std::arch::is_aarch64_feature_detected!("sha2") {
-        // SAFETY: FEAT_SHA256 was just detected.
-        return unsafe { arm_sha2::checksums(*hashes) };
+    if paired_sha2::available() {
+        // SAFETY: all features required by the paired backend were just checked.
+        return unsafe { paired_sha2::checksums(*hashes) };
     }
     hashes.each_ref().map(checksum)
 }

@@ -1,17 +1,28 @@
-//! Two equal-length, independent SHA-256 messages on Armv8. Interleaving
+//! Two equal-length, independent SHA-256 messages. Interleaving
 //! exposes work from the second state during the first state's dependencies.
 //! The round constants, padding and schedule follow FIPS 180-4 §§4–6.
 //! Only public search inputs reach this module. Export uses RustCrypto.
 
 use super::{Body, KEY_HEADER, ScriptHash};
 use crate::ripemd4;
-use std::arch::aarch64::{
-    uint32x4_t, vaddq_u32, vld1q_u8, vld1q_u32, vreinterpretq_u8_u32, vreinterpretq_u32_u8,
-    vrev32q_u8, vsha256h2q_u32, vsha256hq_u32, vsha256su0q_u32, vsha256su1q_u32, vst1q_u8,
-};
+
+#[cfg(target_arch = "aarch64")]
+mod arm;
+#[cfg(target_arch = "x86_64")]
+mod x86;
+
+#[cfg(target_arch = "aarch64")]
+use arm as backend;
+use backend::{compress, first_word, initial, serialize};
+#[cfg(target_arch = "x86_64")]
+use x86 as backend;
+
+#[inline]
+pub(super) fn available() -> bool {
+    backend::available()
+}
 
 type Block = [u8; 64];
-type State = [uint32x4_t; 2];
 
 const IV: [[u32; 4]; 2] = [
     [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a],
@@ -37,78 +48,14 @@ const K: [[u32; 4]; 16] = [
     [0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2],
 ];
 
-#[inline]
-#[target_feature(enable = "sha2")]
-fn words(src: &[u32; 4]) -> uint32x4_t {
-    // SAFETY: exactly four initialized u32 values, with no alignment requirement.
-    unsafe { vld1q_u32(src.as_ptr()) }
-}
-
-#[inline]
-#[target_feature(enable = "sha2")]
-fn serialize(state: State) -> [u8; 32] {
-    let mut out = [0; 32];
-    for (v, bytes) in state.into_iter().zip(out.as_chunks_mut::<16>().0) {
-        let be = vrev32q_u8(vreinterpretq_u8_u32(v));
-        // SAFETY: bytes has space for all 16 output bytes.
-        unsafe { vst1q_u8(bytes.as_mut_ptr(), be) };
-    }
-    out
-}
-
-#[inline]
-#[target_feature(enable = "sha2")]
-fn compress(states: &mut [State; 2], blocks: [&Block; 2]) {
-    let before = *states;
-    let mut schedule: [[uint32x4_t; 4]; 2] = blocks.map(|block| {
-        let chunks = block.as_chunks::<16>().0;
-        std::array::from_fn(|i| {
-            // SAFETY: the chunk contains exactly 16 bytes. Public-key windows
-            // need not be aligned.
-            let v = unsafe { vld1q_u8(chunks[i].as_ptr()) };
-            vreinterpretq_u32_u8(vrev32q_u8(v))
-        })
-    });
-    // One vector carries four successive SHA-256 words of one message.
-    // Rotate the 16-word schedule, omitting expansion after word 63.
-    let mut round = |group: usize| {
-        let k = words(&K[group]);
-        for (state, w) in states.iter_mut().zip(&mut schedule) {
-            let [a, b, c, d] = *w;
-            let [abcd, efgh] = *state;
-            let wk = vaddq_u32(a, k);
-            *state = [
-                vsha256hq_u32(abcd, efgh, wk),
-                vsha256h2q_u32(efgh, abcd, wk),
-            ];
-            let next = if group < 12 {
-                vsha256su1q_u32(vsha256su0q_u32(a, b), c, d)
-            } else {
-                a
-            };
-            *w = [b, c, d, next];
-        }
-    };
-    // Four groups return the schedule to its original register order.
-    for i in (0..16).step_by(4) {
-        round(i);
-        round(i + 1);
-        round(i + 2);
-        round(i + 3);
-    }
-    for (state, old) in states.iter_mut().zip(before) {
-        state[0] = vaddq_u32(state[0], old[0]);
-        state[1] = vaddq_u32(state[1], old[1]);
-    }
-}
-
 /// The 898-byte message occupies 15 blocks. Read 13 full blocks from the
 /// packed window and assemble only the two blocks containing metadata.
 /// Keep one copy of this loop for the two calls in each four-key batch.
-#[target_feature(enable = "sha2")]
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "sha2"))]
+#[cfg_attr(target_arch = "x86_64", target_feature(enable = "sha,ssse3"))]
 #[inline(never)]
 fn keys(bodies: [&Body; 2]) -> [[u8; 32]; 2] {
-    let mut h = [IV.each_ref().map(|v| words(v)); 2];
+    let mut h = [initial(); 2];
     let first = bodies.map(|body| {
         let mut block = [0; 64];
         block[..2].copy_from_slice(&KEY_HEADER);
@@ -131,9 +78,10 @@ fn keys(bodies: [&Body; 2]) -> [[u8; 32]; 2] {
     h.map(|s| serialize(s))
 }
 
-#[target_feature(enable = "sha2")]
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "sha2"))]
+#[cfg_attr(target_arch = "x86_64", target_feature(enable = "sha,ssse3"))]
 fn scripts(ids: [ScriptHash; 2]) -> [[u8; 32]; 2] {
-    let mut h = [IV.each_ref().map(|v| words(v)); 2];
+    let mut h = [initial(); 2];
     let blocks = ids.map(|id| {
         let mut block = [0; 64];
         block[1] = 20;
@@ -146,7 +94,8 @@ fn scripts(ids: [ScriptHash; 2]) -> [[u8; 32]; 2] {
     h.map(|s| serialize(s))
 }
 
-#[target_feature(enable = "sha2")]
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "sha2"))]
+#[cfg_attr(target_arch = "x86_64", target_feature(enable = "sha,ssse3"))]
 pub(super) fn script_hashes([a, b, c, d]: [&Body; 4]) -> [ScriptHash; 4] {
     let [a, b] = keys([a, b]);
     let [c, d] = keys([c, d]);
@@ -156,9 +105,10 @@ pub(super) fn script_hashes([a, b, c, d]: [&Body; 4]) -> [ScriptHash; 4] {
     ripemd4::digest(&[a, b, c, d])
 }
 
-#[target_feature(enable = "sha2")]
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "sha2"))]
+#[cfg_attr(target_arch = "x86_64", target_feature(enable = "sha,ssse3"))]
 fn checksum_pair(hashes: [ScriptHash; 2]) -> [u32; 2] {
-    let initial = [IV.each_ref().map(|v| words(v)); 2];
+    let initial = [initial(); 2];
     let mut h = initial;
     let blocks = hashes.map(|hash| {
         let mut block = [0; 64];
@@ -179,10 +129,11 @@ fn checksum_pair(hashes: [ScriptHash; 2]) -> [u32; 2] {
     h = initial;
     compress(&mut h, blocks.each_ref());
     // The first digest word is already the checksum as a big-endian number.
-    h.map(|x| std::arch::aarch64::vgetq_lane_u32::<0>(x[0]))
+    h.map(|x| first_word(x))
 }
 
-#[target_feature(enable = "sha2")]
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "sha2"))]
+#[cfg_attr(target_arch = "x86_64", target_feature(enable = "sha,ssse3"))]
 pub(super) fn checksums([a, b, c, d]: [ScriptHash; 4]) -> [u32; 4] {
     let [a, b] = checksum_pair([a, b]);
     let [c, d] = checksum_pair([c, d]);
@@ -196,7 +147,8 @@ mod tests {
 
     #[test]
     fn paired_keys_match_sha256_at_every_alignment() {
-        if !std::arch::is_aarch64_feature_detected!("sha2") {
+        if !available() {
+            println!("SKIP paired SHA-256 requires hardware support");
             return;
         }
         // Exercise both sides of every block boundary, the last two body
@@ -207,21 +159,21 @@ mod tests {
             let offset = i % 16;
             storage[offset + i] ^= 1 << (i % 8);
             let key = storage[offset..].first_chunk().unwrap();
-            let inputs = if i % 2 == 0 {
-                [key, &other]
-            } else {
-                [&other, key]
-            };
-            let expected: [[u8; 32]; 2] = inputs.map(|body| {
-                Sha256::new()
-                    .chain_update(KEY_HEADER)
-                    .chain_update(body)
-                    .finalize()
-                    .into()
-            });
-            // SAFETY: FEAT_SHA256 was checked above.
-            assert_eq!(unsafe { keys(inputs) }, expected);
+            for inputs in [[key, &other], [&other, key]] {
+                let expected: [[u8; 32]; 2] = inputs.map(|body| {
+                    Sha256::new()
+                        .chain_update(KEY_HEADER)
+                        .chain_update(body)
+                        .finalize()
+                        .into()
+                });
+                // SAFETY: the paired backend was checked above.
+                assert_eq!(unsafe { keys(inputs) }, expected);
+            }
         }
-        println!("PASS SHA-256: paired Armv8 hashing at 16 alignments");
+        println!(
+            "PASS SHA-256: paired {} hashing at 16 alignments",
+            std::env::consts::ARCH
+        );
     }
 }

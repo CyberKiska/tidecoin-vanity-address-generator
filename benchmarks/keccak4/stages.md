@@ -84,6 +84,10 @@ verification, while the stage loops use warm buffers and no winners.
 
 ### x86-64
 
+The [paired SHA-NI experiment](x86-sha2.md) measured the first and
+third proposals below. It remains opt-in because search results varied
+by pattern.
+
 1. **Measure two independent SHA-256 streams for long public inputs.**
    The 898-byte identity alone took 747 ns per trial. The Xeon exposed
    SHA-NI, and the locked `sha2` crate already checks for SHA and SSE4.1
