@@ -31,8 +31,10 @@ fn block(inputs: &Inputs) -> [Word; 16] {
             word[lane] = u32::from_le_bytes(*bytes);
         }
     }
-    words[8] = [0x80; LANES];
-    words[14] = [256; LANES];
+    // Explicit constants avoid two memset_pattern16 calls in the macOS
+    // arm64 release build when initializing the padding and bit length.
+    words[8] = const { [0x80; LANES] };
+    words[14] = const { [256; LANES] };
     words
 }
 

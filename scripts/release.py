@@ -49,6 +49,8 @@ SOURCE_FILES = (
     "benchmarks/keccak4/stages.csv",
     "benchmarks/keccak4/x86-sha2.md", "benchmarks/keccak4/x86-stages.csv",
     "benchmarks/keccak4/x86-fixed.csv",
+    "benchmarks/keccak4/arm-ripemd.md", "benchmarks/keccak4/m1-ripemd.csv",
+    "benchmarks/keccak4/arm-hash.rs", "benchmarks/keccak4/arm-transpose.patch",
     "benchmarks/ripemd4.md", "benchmarks/ripemd4-m1.csv", "benchmarks/ripemd4-m1-digest.csv",
     "benchmarks/m1/README.md", "benchmarks/m1/reference.csv",
     "benchmarks/m1/v0.2.1-complete.csv",

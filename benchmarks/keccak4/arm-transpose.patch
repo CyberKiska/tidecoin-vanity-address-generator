@@ -1,0 +1,90 @@
+--- a/src/ripemd4.rs
++++ b/src/ripemd4.rs
+@@ -149,10 +149,12 @@
+     not(feature = "portable")
+ ))]
+ mod neon {
+-    use super::{Inputs, LANES, Outputs, block, serialize};
++    use super::{Inputs, LANES, Outputs};
+     use std::arch::aarch64::{
+-        vaddq_u32 as add, vbslq_u32 as select, vdupq_n_u32 as splat, veorq_u32 as xor, vld1q_u32,
+-        vornq_u32 as or_not, vshlq_n_u32, vsriq_n_u32, vst1q_u32,
++        uint8x16_t, uint32x4_t, vaddq_u32 as add, vbslq_u32 as select, vcombine_u32,
++        vdupq_n_u32 as splat, veorq_u32 as xor, vget_high_u32, vget_low_u32, vld1q_u8,
++        vornq_u32 as or_not, vreinterpretq_u8_u32, vreinterpretq_u32_u8, vrev32q_u8, vshlq_n_u32,
++        vsriq_n_u32, vst1q_u8, vst1q_u32, vzip1q_u32, vzip2q_u32,
+     };
+
+     // The loads and stores below transfer exactly 128 bits.
+@@ -162,20 +164,62 @@
+         ($x:expr, $r:literal) => {
+             vsriq_n_u32::<{ 32 - $r }>(vshlq_n_u32::<$r>($x), $x)
+         };
++    }
++
++    // Convert between native words and RIPEMD-160's little-endian bytes.
++    #[inline]
++    #[target_feature(enable = "neon")]
++    fn little_endian(bytes: uint8x16_t) -> uint8x16_t {
++        if cfg!(target_endian = "big") {
++            vrev32q_u8(bytes)
++        } else {
++            bytes
++        }
++    }
++
++    // Interleave pairs of rows, then join their matching halves. The same
++    // operation converts four digests back to message order after compression.
++    #[inline]
++    #[target_feature(enable = "neon")]
++    fn transpose([a, b, c, d]: [uint32x4_t; 4]) -> [uint32x4_t; 4] {
++        let (ab, cd) = (vzip1q_u32(a, b), vzip1q_u32(c, d));
++        let (ef, gh) = (vzip2q_u32(a, b), vzip2q_u32(c, d));
++        [
++            vcombine_u32(vget_low_u32(ab), vget_low_u32(cd)),
++            vcombine_u32(vget_high_u32(ab), vget_high_u32(cd)),
++            vcombine_u32(vget_low_u32(ef), vget_low_u32(gh)),
++            vcombine_u32(vget_high_u32(ef), vget_high_u32(gh)),
++        ]
+     }
+
+     #[target_feature(enable = "neon")]
+     pub(super) fn digest(inputs: &Inputs) -> Outputs {
+-        // SAFETY: each source array contains exactly four initialized u32s.
+-        let w = block(inputs).map(|lanes| unsafe { vld1q_u32(lanes.as_ptr()) });
+-        let state = compress!(w);
+-        serialize(state.map(|v| {
+-            let mut lanes = [0; LANES];
+-            // SAFETY: the destination is writable for exactly four u32s.
+-            unsafe { vst1q_u32(lanes.as_mut_ptr(), v) };
+-            lanes
+-        }))
++        let mut w = [splat(0); 16];
++        for half in 0..2 {
++            let rows = inputs.each_ref().map(|input| {
++                let bytes = &input.as_chunks::<16>().0[half];
++                // SAFETY: each half contains exactly 16 initialized bytes.
++                let v = unsafe { vld1q_u8(bytes.as_ptr()) };
++                vreinterpretq_u32_u8(little_endian(v))
++            });
++            w[4 * half..4 * half + 4].copy_from_slice(&transpose(rows));
++        }
++        w[8] = splat(0x80);
++        w[14] = splat(256);
++        let [a, b, c, d, e] = compress!(w);
++        let rows = transpose([a, b, c, d]);
++        let mut last = [0; LANES];
++        // SAFETY: last has space for all four output words.
++        unsafe { vst1q_u32(last.as_mut_ptr(), e) };
++        std::array::from_fn(|i| {
++            let mut digest = [0; 20];
++            let bytes = little_endian(vreinterpretq_u8_u32(rows[i]));
++            // SAFETY: the first 16 bytes fit in the 20-byte digest.
++            unsafe { vst1q_u8(digest.as_mut_ptr(), bytes) };
++            digest[16..].copy_from_slice(&last[i].to_le_bytes());
++            digest
++        })
+     }
+ }
+
+ #[cfg(test)]

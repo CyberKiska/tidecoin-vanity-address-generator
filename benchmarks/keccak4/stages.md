@@ -112,6 +112,10 @@ by pattern.
 
 ### ARM
 
+The [M1 RIPEMD-160 experiment](arm-ripemd.md) compared explicit NEON
+transposes with changes to padding initialization. The small constant
+array change removed two calls from the compiled digest.
+
 1. **Keep paired SHA-256 as the baseline.** The 490 ns complete hash
    already benefits from reading 13 blocks directly from the window.
    The [earlier scheduling trials](../m1/sha.md#scheduling) found little
