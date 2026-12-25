@@ -13,6 +13,7 @@
 
 use std::io;
 
+use sha2::{Digest, Sha256};
 use tide_fn_dsa_comm::codec;
 use tide_fn_dsa_kgen::{FALCON_KEYGEN_SEED_SIZE, FN_DSA_LOGN_512, VRFY_KEY_SIZE_512};
 use zeroize::{Zeroize, Zeroizing};
@@ -57,11 +58,26 @@ const GAUSS: [u64; 27] = [
     0,
 ];
 
-pub fn check_arithmetic() -> io::Result<()> {
+/// The start of SHA-256 of the public key for each seed [i; 48], from full key
+/// generation. Seeds 0, 1 and 2 are the Core C vectors in protocol.rs.
+const KNOWN: [[u8; 8]; 4] = [
+    [0x04, 0x9a, 0x39, 0x50, 0x3b, 0x55, 0x1a, 0xe8],
+    [0x21, 0xd8, 0x7d, 0x44, 0x43, 0x76, 0x1e, 0x21],
+    [0x54, 0xa1, 0xe2, 0xce, 0x62, 0xe6, 0x4f, 0x68],
+    [0x34, 0x6c, 0xd1, 0xd8, 0x04, 0x4a, 0x8b, 0x43],
+];
+
+/// Check the division, then a known preview in every slot. The Keccak backend
+/// is chosen at run time. If it were wrong, every match would fail the full key
+/// comparison and the search would never end.
+pub fn self_test() -> io::Result<()> {
     if !ntt::self_test() {
         return Err(io::Error::other(
             "preview polynomial division self-test failed",
         ));
+    }
+    if !Preview::new().reproduces_known_keys() {
+        return Err(io::Error::other("preview key generation self-test failed"));
     }
     Ok(())
 }
@@ -109,6 +125,14 @@ impl Preview {
         }
     }
 
+    fn reproduces_known_keys(&mut self) -> bool {
+        match self {
+            Self::Four(pipeline) => pipeline.reproduces_known_keys(),
+            Self::Two(pipeline) => pipeline.reproduces_known_keys(),
+            Self::Separate(pipeline) => pipeline.reproduces_known_keys(),
+        }
+    }
+
     /// Seeds in flight at once.
     #[cfg(test)]
     pub fn slots(&self) -> usize {
@@ -126,7 +150,7 @@ const DRAIN_ALLOWANCE: usize = 64;
 
 #[cfg(test)]
 fn fixture_seeds(count: usize, slots: usize) -> Vec<Seed> {
-    use sha2::{Digest, Sha384};
+    use sha2::Sha384;
     // Allow for both extra completions and seeds still in flight.
     (0..count + DRAIN_ALLOWANCE + slots)
         .map(|i| Sha384::digest((i as u64).to_le_bytes()).into())
@@ -257,6 +281,34 @@ impl<L: Lanes, const W: usize> Pipeline<L, W> {
                 }
             }
         }
+    }
+
+    /// Give each slot its own known seed until every slot has finished one.
+    fn reproduces_known_keys(&mut self) -> bool {
+        const { assert!(W <= KNOWN.len()) };
+        let (mut seed, mut public) = ([0; FALCON_KEYGEN_SEED_SIZE], [0; VRFY_KEY_SIZE_512]);
+        let mut seen = [false; W];
+        let mut started = 0;
+        // An honest slot passes about one pair in ten. Bound the wait anyway.
+        for _ in 0..64 * W {
+            let mut fresh = |seed: &mut Seed| {
+                seed.fill((started % W) as u8);
+                started += 1;
+                Ok(())
+            };
+            if self.next(&mut fresh, &mut seed, &mut public).is_err() {
+                return false;
+            }
+            let i = usize::from(seed[0]);
+            if Sha256::digest(public)[..8] != KNOWN[i] {
+                return false;
+            }
+            seen[i] = true;
+            if seen == [true; W] {
+                return true;
+            }
+        }
+        false
     }
 
     /// Core's checks on the slot's pair. On success, stores h as its public key.
@@ -613,7 +665,6 @@ mod tests {
 
     /// SHA-256 over `seed || public key` in seed order.
     fn mapping_digest(records: &[(Seed, Public)]) -> String {
-        use sha2::{Digest, Sha256};
         let mut digest = Sha256::new();
         for (seed, public) in records {
             digest.update(seed);
@@ -672,6 +723,40 @@ mod tests {
         if grouped {
             measure("separate states", Preview::Separate(Pipeline::new()));
         }
+    }
+
+    /// Flips one bit of one slot's stream, as a faulty grouped backend might.
+    struct Faulty<const SLOT: usize>(Box<SharedLanes<4>>);
+
+    impl<const SLOT: usize> Lanes for Faulty<SLOT> {
+        fn new() -> Box<Self> {
+            Box::new(Self(SharedLanes::new()))
+        }
+        fn reset(&mut self, slot: usize, seed: &Seed) {
+            self.0.reset(slot, seed);
+            self.0.state[slot][0] ^= u64::from(slot == SLOT);
+        }
+        fn next(&mut self, slot: usize) -> u64 {
+            self.0.next(slot)
+        }
+    }
+
+    #[test]
+    fn self_test_covers_every_slot() {
+        self_test().unwrap();
+        let mut generator = KeyPairGenerator512::default();
+        for (byte, known) in KNOWN.iter().enumerate() {
+            let seed = [byte as u8; FALCON_KEYGEN_SEED_SIZE];
+            let pair = crate::protocol::KeyPair::from_seed(&mut generator, &seed).unwrap();
+            assert_eq!(Sha256::digest(pair.public())[..8], *known, "seed {byte}");
+        }
+        assert!(Pipeline::<SharedLanes<4>, 4>::new().reproduces_known_keys());
+        assert!(Pipeline::<SharedLanes<2>, 2>::new().reproduces_known_keys());
+        assert!(Pipeline::<SeparateLanes, 2>::new().reproduces_known_keys());
+        assert!(!Pipeline::<Faulty<0>, 4>::new().reproduces_known_keys());
+        assert!(!Pipeline::<Faulty<1>, 4>::new().reproduces_known_keys());
+        assert!(!Pipeline::<Faulty<2>, 4>::new().reproduces_known_keys());
+        assert!(!Pipeline::<Faulty<3>, 4>::new().reproduces_known_keys());
     }
 
     #[test]

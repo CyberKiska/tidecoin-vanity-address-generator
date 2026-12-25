@@ -196,7 +196,7 @@ fn run(args: Args) -> io::Result<()> {
         ));
     }
     let dest = Destination::check(&args.out)?;
-    preview::check_arithmetic()?;
+    preview::self_test()?;
     protocol::check_batch_hashing()?;
     let workers = args
         .workers
