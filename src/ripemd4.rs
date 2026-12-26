@@ -3,7 +3,7 @@
 //! Round schedule adapted from RustCrypto ripemd 0.2.0, src/c160.rs (MIT,
 //! Copyright (c) 2021-2026 The RustCrypto Project Developers, see THIRD-PARTY-NOTICES.txt).
 
-/// Four NEON vectors.
+/// One AVX-512 vector, two AVX2 vectors or four NEON or SSE2 vectors.
 pub const LANES: usize = 16;
 type Inputs = [[u8; 32]; LANES];
 type Outputs = [[u8; 20]; LANES];
@@ -19,6 +19,20 @@ pub fn digest(inputs: &Inputs) -> Outputs {
         // SAFETY: the only required target feature was just checked.
         return unsafe { neon::digest(inputs) };
     }
+    #[cfg(all(target_arch = "x86_64", not(feature = "portable")))]
+    {
+        if is_x86_feature_detected!("avx512f") {
+            // SAFETY: the only required target feature was just checked.
+            return unsafe { avx512::digest(inputs) };
+        }
+        if is_x86_feature_detected!("avx2") {
+            // SAFETY: the only required target feature was just checked.
+            return unsafe { avx2::digest(inputs) };
+        }
+        // SAFETY: SSE2 is part of the x86-64 baseline.
+        return unsafe { sse2::digest(inputs) };
+    }
+    #[allow(unreachable_code, reason = "x86-64 always has a vector backend")]
     scalar::digest(inputs)
 }
 
@@ -231,6 +245,117 @@ mod neon {
     }
 }
 
+/// One module per vector width. The compiler merges the shifts and logic below
+/// into the AVX-512 rotate and three-input instructions.
+macro_rules! x86 {
+    ($name:ident, $feature:literal, $lanes:literal, $vector:ident, $set1:ident, $add:ident,
+     $and:ident, $andnot:ident, $or:ident, $xor:ident, $shl:ident, $shr:ident,
+     $load:ident, $store:ident) => {
+        #[cfg(all(target_arch = "x86_64", not(feature = "portable")))]
+        mod $name {
+            use super::{Inputs, Outputs, block, in_groups, serialize};
+            use std::arch::x86_64::*;
+
+            type Word = $vector;
+
+            #[inline]
+            #[target_feature(enable = $feature)]
+            fn splat(x: u32) -> Word {
+                $set1(x as i32)
+            }
+            #[inline]
+            #[target_feature(enable = $feature)]
+            fn add(x: Word, y: Word) -> Word {
+                $add(x, y)
+            }
+            #[inline]
+            #[target_feature(enable = $feature)]
+            fn xor(x: Word, y: Word) -> Word {
+                $xor(x, y)
+            }
+            #[inline]
+            #[target_feature(enable = $feature)]
+            fn or_not(x: Word, y: Word) -> Word {
+                $or(x, $xor(y, $set1(-1)))
+            }
+            #[inline]
+            #[target_feature(enable = $feature)]
+            fn select(x: Word, y: Word, z: Word) -> Word {
+                $or($and(x, y), $andnot(x, z))
+            }
+            macro_rules! rol {
+                ($x:expr, $r:literal) => {{
+                    let x = $x;
+                    $or($shl::<$r>(x), $shr::<{ 32 - $r }>(x))
+                }};
+            }
+
+            #[target_feature(enable = $feature)]
+            pub(super) fn digest(inputs: &Inputs) -> Outputs {
+                const { assert!(size_of::<Word>() == size_of::<[u32; $lanes]>()) };
+                in_groups(inputs, |group: &[[u8; 32]; $lanes]| {
+                    // SAFETY: each source array is exactly one initialized vector.
+                    let w = block(group).map(|lanes| unsafe { $load(lanes.as_ptr().cast()) });
+                    serialize(compress!(w).map(|word| {
+                        let mut lanes = [0; $lanes];
+                        // SAFETY: the destination is writable for exactly one vector.
+                        unsafe { $store(lanes.as_mut_ptr().cast(), word) };
+                        lanes
+                    }))
+                })
+            }
+        }
+    };
+}
+x86!(
+    sse2,
+    "sse2",
+    4,
+    __m128i,
+    _mm_set1_epi32,
+    _mm_add_epi32,
+    _mm_and_si128,
+    _mm_andnot_si128,
+    _mm_or_si128,
+    _mm_xor_si128,
+    _mm_slli_epi32,
+    _mm_srli_epi32,
+    _mm_loadu_si128,
+    _mm_storeu_si128
+);
+x86!(
+    avx2,
+    "avx2",
+    8,
+    __m256i,
+    _mm256_set1_epi32,
+    _mm256_add_epi32,
+    _mm256_and_si256,
+    _mm256_andnot_si256,
+    _mm256_or_si256,
+    _mm256_xor_si256,
+    _mm256_slli_epi32,
+    _mm256_srli_epi32,
+    _mm256_loadu_si256,
+    _mm256_storeu_si256
+);
+x86!(
+    avx512,
+    "avx512f",
+    16,
+    __m512i,
+    _mm512_set1_epi32,
+    _mm512_add_epi32,
+    _mm512_and_si512,
+    _mm512_andnot_si512,
+    _mm512_or_si512,
+    _mm512_xor_si512,
+    _mm512_slli_epi32,
+    _mm512_srli_epi32,
+    _mm512_loadu_si512,
+    _mm512_storeu_si512
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -256,6 +381,12 @@ mod tests {
             not(feature = "portable")
         ))]
         add!(neon, std::arch::is_aarch64_feature_detected!("neon"));
+        #[cfg(all(target_arch = "x86_64", not(feature = "portable")))]
+        {
+            add!(sse2, true);
+            add!(avx2, is_x86_feature_detected!("avx2"));
+            add!(avx512, is_x86_feature_detected!("avx512f"));
+        }
         all.push(("dispatch", digest));
         all
     }
