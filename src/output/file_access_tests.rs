@@ -32,7 +32,11 @@ mod platform {
             fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o711)).unwrap();
             dir
         } else {
-            tempfile::tempdir().unwrap()
+            // Whatever the umask or a default ACL on the temp directory allow.
+            tempfile::Builder::new()
+                .permissions(fs::Permissions::from_mode(0o700))
+                .tempdir()
+                .unwrap()
         };
         #[cfg(target_os = "linux")]
         if std::env::var("TDC_TEST_DEFAULT_ACL").as_deref() == Ok("1") {

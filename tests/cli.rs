@@ -1,6 +1,16 @@
 use std::fs;
+use std::io;
 use std::process::Command;
-use tempfile::tempdir;
+use tempfile::TempDir;
+
+/// A directory that only this user can write to, whatever the umask or a
+/// default ACL on the temp directory allow.
+fn tempdir() -> io::Result<TempDir> {
+    let mut dir = tempfile::Builder::new();
+    #[cfg(unix)]
+    dir.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
+    dir.tempdir()
+}
 
 fn cli() -> Command {
     Command::new(env!("CARGO_BIN_EXE_tdc-vanity"))
