@@ -1,12 +1,12 @@
-//! Four independent RIPEMD-160 hashes of exactly 32 bytes (SHA-256 outputs).
+//! Sixteen independent RIPEMD-160 hashes of exactly 32 bytes (SHA-256 outputs).
 //! Used only for public search candidates. Export uses RustCrypto directly.
 //! Round schedule adapted from RustCrypto ripemd 0.2.0, src/c160.rs (MIT,
 //! Copyright (c) 2021-2026 The RustCrypto Project Developers, see THIRD-PARTY-NOTICES.txt).
 
-pub const LANES: usize = 4;
+/// Four NEON vectors.
+pub const LANES: usize = 16;
 type Inputs = [[u8; 32]; LANES];
 type Outputs = [[u8; 20]; LANES];
-type Word = [u32; LANES];
 const IV: [u32; 5] = [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0];
 
 pub fn digest(inputs: &Inputs) -> Outputs {
@@ -22,10 +22,11 @@ pub fn digest(inputs: &Inputs) -> Outputs {
     scalar::digest(inputs)
 }
 
-// Transpose once. Each word contains the same position in four messages.
+// Transpose once. Each word contains the same position in L messages.
 // A 256-bit message and its little-endian length fit in one padded block.
-fn block(inputs: &Inputs) -> [Word; 16] {
-    let mut words = [[0; LANES]; 16];
+#[inline(always)]
+fn block<const L: usize>(inputs: &[[u8; 32]; L]) -> [[u32; L]; 16] {
+    let mut words = [[0; L]; 16];
     for (lane, input) in inputs.iter().enumerate() {
         for (word, bytes) in words.iter_mut().zip(input.as_chunks::<4>().0) {
             word[lane] = u32::from_le_bytes(*bytes);
@@ -33,12 +34,13 @@ fn block(inputs: &Inputs) -> [Word; 16] {
     }
     // Explicit constants avoid two memset_pattern16 calls in the macOS
     // arm64 release build when initializing the padding and bit length.
-    words[8] = const { [0x80; LANES] };
-    words[14] = const { [256; LANES] };
+    words[8] = const { [0x80; L] };
+    words[14] = const { [256; L] };
     words
 }
 
-fn serialize(state: [Word; 5]) -> Outputs {
+#[inline(always)]
+fn serialize<const L: usize>(state: [[u32; L]; 5]) -> [[u8; 20]; L] {
     std::array::from_fn(|lane| {
         let mut digest = [0; 20];
         for (bytes, word) in digest.as_chunks_mut::<4>().0.iter_mut().zip(state) {
@@ -48,8 +50,28 @@ fn serialize(state: [Word; 5]) -> Outputs {
     })
 }
 
+/// Cover the batch with a backend that hashes L messages at a time.
+#[inline(always)]
+fn in_groups<const L: usize>(
+    inputs: &Inputs,
+    hash: impl Fn(&[[u8; 32]; L]) -> [[u8; 20]; L],
+) -> Outputs {
+    const { assert!(LANES.is_multiple_of(L)) };
+    let mut outputs = [[0; 20]; LANES];
+    for (out, group) in outputs
+        .as_chunks_mut()
+        .0
+        .iter_mut()
+        .zip(inputs.as_chunks().0)
+    {
+        *out = hash(group);
+    }
+    outputs
+}
+
 // Interleave the independent left and right lines to hide rotate latency.
 // Each tuple gives the two word indices and their immediate rotation counts.
+// f depends on the previous step, so it joins the sum last.
 macro_rules! round {
     ($w:ident, $l:ident, $fl:ident, $kl:expr, $r:ident, $fr:ident, $kr:expr,
      $(($i:literal => $s:literal, $j:literal => $t:literal)),+) => {{
@@ -58,15 +80,15 @@ macro_rules! round {
         $(
             let [a, b, c, d, e] = $l;
             let [aa, bb, cc, dd, ee] = $r;
-            let left = add(add(a, $fl(b, c, d)), add($w[$i], kl));
-            let right = add(add(aa, $fr(bb, cc, dd)), add($w[$j], kr));
+            let left = add($fl(b, c, d), add(a, add($w[$i], kl)));
+            let right = add($fr(bb, cc, dd), add(aa, add($w[$j], kr)));
             $l = [e, add(rol!(left, $s), e), b, rol!(c, 10), d];
             $r = [ee, add(rol!(right, $t), ee), bb, rol!(cc, 10), dd];
         )+
     }};
 }
 
-// Both backends expand this same schedule. select(x,y,z) takes bits from
+// Every backend expands this same schedule. select(x,y,z) takes bits from
 // y where x is set and from z elsewhere. The two lines start from the same IV.
 macro_rules! compress {
     ($w:ident) => {{
@@ -115,11 +137,13 @@ macro_rules! compress {
 }
 
 mod scalar {
-    use super::{Inputs, LANES, Outputs, Word, block, serialize};
+    use super::{Inputs, Outputs, block, in_groups, serialize};
     use std::array::from_fn;
 
+    type Word = [u32; 4];
+
     fn splat(x: u32) -> Word {
-        [x; LANES]
+        [x; 4]
     }
     fn add(x: Word, y: Word) -> Word {
         from_fn(|i| x[i].wrapping_add(y[i]))
@@ -140,11 +164,15 @@ mod scalar {
     }
 
     pub(super) fn digest(inputs: &Inputs) -> Outputs {
-        let w = block(inputs);
-        serialize(compress!(w))
+        in_groups(inputs, |group| {
+            let w: [Word; 16] = block(group);
+            serialize(compress!(w))
+        })
     }
 }
 
+/// Step all four vectors together. One vector leaves most of the core idle,
+/// because each step of a line waits for the previous one.
 #[cfg(all(
     target_arch = "aarch64",
     feature = "arm-neon",
@@ -153,28 +181,51 @@ mod scalar {
 mod neon {
     use super::{Inputs, LANES, Outputs, block, serialize};
     use std::arch::aarch64::{
-        vaddq_u32 as add, vbslq_u32 as select, vdupq_n_u32 as splat, veorq_u32 as xor, vld1q_u32,
-        vornq_u32 as or_not, vshlq_n_u32, vsriq_n_u32, vst1q_u32,
+        uint32x4_t, vaddq_u32, vbslq_u32, vdupq_n_u32, veorq_u32, vld1q_u32, vornq_u32,
+        vshlq_n_u32, vsriq_n_u32, vst1q_u32,
     };
 
-    // The loads and stores below transfer exactly 128 bits.
-    const _: () = assert!(LANES == 4);
+    type Word = [uint32x4_t; LANES / 4];
 
+    macro_rules! each {
+        ($($name:ident($($x:ident),+) = $op:ident;)+) => {$(
+            #[inline]
+            #[target_feature(enable = "neon")]
+            fn $name($($x: Word),+) -> Word {
+                [$op($($x[0]),+), $op($($x[1]),+), $op($($x[2]),+), $op($($x[3]),+)]
+            }
+        )+};
+    }
+    each! {
+        add(x, y) = vaddq_u32;
+        xor(x, y) = veorq_u32;
+        or_not(x, y) = vornq_u32;
+        select(x, y, z) = vbslq_u32;
+    }
+    #[inline]
+    #[target_feature(enable = "neon")]
+    fn splat(x: u32) -> Word {
+        [vdupq_n_u32(x); LANES / 4]
+    }
     macro_rules! rol {
         ($x:expr, $r:literal) => {
-            vsriq_n_u32::<{ 32 - $r }>(vshlq_n_u32::<$r>($x), $x)
+            $x.map(|x| vsriq_n_u32::<{ 32 - $r }>(vshlq_n_u32::<$r>(x), x))
         };
     }
 
     #[target_feature(enable = "neon")]
     pub(super) fn digest(inputs: &Inputs) -> Outputs {
-        // SAFETY: each source array contains exactly four initialized u32s.
-        let w = block(inputs).map(|lanes| unsafe { vld1q_u32(lanes.as_ptr()) });
-        let state = compress!(w);
-        serialize(state.map(|v| {
+        let w = block(inputs).map(|lanes| {
+            // SAFETY: each quarter is exactly four initialized u32s.
+            std::array::from_fn(|i| unsafe { vld1q_u32(lanes[4 * i..][..4].as_ptr()) })
+        });
+        let state: [Word; 5] = compress!(w);
+        serialize(state.map(|word| {
             let mut lanes = [0; LANES];
-            // SAFETY: the destination is writable for exactly four u32s.
-            unsafe { vst1q_u32(lanes.as_mut_ptr(), v) };
+            for (lanes, x) in lanes.as_chunks_mut::<4>().0.iter_mut().zip(word) {
+                // SAFETY: the destination is writable for exactly four u32s.
+                unsafe { vst1q_u32(lanes.as_mut_ptr(), x) };
+            }
             lanes
         }))
     }
@@ -184,6 +235,30 @@ mod neon {
 mod tests {
     use super::*;
     use ripemd::{Digest, Ripemd160};
+
+    type Hash = fn(&Inputs) -> Outputs;
+
+    /// Every backend this machine can run, then the one the search selects.
+    fn backends() -> Vec<(&'static str, Hash)> {
+        let mut all: Vec<(&'static str, Hash)> = vec![("scalar", scalar::digest)];
+        // SAFETY: each backend is added only when its target feature is present.
+        #[allow(unused_macros, reason = "some builds have only the scalar backend")]
+        macro_rules! add {
+            ($name:ident, $present:expr) => {
+                if $present {
+                    all.push((stringify!($name), |x| unsafe { $name::digest(x) }));
+                }
+            };
+        }
+        #[cfg(all(
+            target_arch = "aarch64",
+            feature = "arm-neon",
+            not(feature = "portable")
+        ))]
+        add!(neon, std::arch::is_aarch64_feature_detected!("neon"));
+        all.push(("dispatch", digest));
+        all
+    }
 
     #[test]
     fn known_answers() {
@@ -200,29 +275,26 @@ mod tests {
             "1cf4e77f5966e13e109703cd8a0df7ceda7f3dc3",
             "e8a66c476bf3d98ac1f53f102a7ad29d03678060",
         ];
-        assert_eq!(scalar::digest(&inputs).map(hex::encode), expected);
-        assert_eq!(digest(&inputs).map(hex::encode), expected);
-        #[cfg(all(
-            target_arch = "aarch64",
-            feature = "arm-neon",
-            not(feature = "portable")
-        ))]
-        if std::arch::is_aarch64_feature_detected!("neon") {
-            println!("PASS RIPEMD-160: four-lane NEON and scalar");
-            return;
+        let inputs = std::array::from_fn(|lane| inputs[lane % 4]);
+        for (name, hash) in backends() {
+            for (lane, digest) in hash(&inputs).iter().enumerate() {
+                assert_eq!(hex::encode(digest), expected[lane % 4], "{name} {lane}");
+            }
+            println!("PASS RIPEMD-160: {name}");
         }
-        println!("PASS RIPEMD-160: four-lane scalar");
     }
 
     #[test]
     fn lanes_are_independent() {
+        let backends = backends();
         let mut inputs = [[0u8; 32]; LANES];
         for i in 0..(LANES * 256) {
             let lane = i / 256;
             inputs[lane][i % 256 / 8] ^= 1 << (i % 8);
             let expected: Outputs = inputs.map(|x| Ripemd160::digest(x).into());
-            assert_eq!(scalar::digest(&inputs), expected);
-            assert_eq!(digest(&inputs), expected);
+            for (name, hash) in &backends {
+                assert_eq!(hash(&inputs), expected, "{name}");
+            }
         }
     }
 
@@ -236,14 +308,11 @@ mod tests {
             inputs.map(|x| Ripemd160::digest(x).into())
         }
 
-        const BATCHES: usize = 250_000;
+        const BATCHES: usize = 1_000_000 / LANES;
         let inputs = std::array::from_fn(|i| [i as u8; 32]);
         let expected = reference(&inputs);
-        for (name, hash) in [
-            ("RustCrypto", reference as fn(&Inputs) -> Outputs),
-            ("scalar", scalar::digest),
-            ("dispatch", digest),
-        ] {
+        let reference: (_, Hash) = ("RustCrypto", reference);
+        for (name, hash) in std::iter::once(reference).chain(backends()) {
             assert_eq!(hash(&inputs), expected);
             let start = Instant::now();
             for _ in 0..BATCHES {

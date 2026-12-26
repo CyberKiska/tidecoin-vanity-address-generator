@@ -60,7 +60,7 @@ fn worker(
             if k == ROTATIONS || stop.load(Relaxed) {
                 break None;
             }
-            // Hash four at once, but preserve the first match and count only
+            // Hash a batch at once, but preserve the first match and count only
             // the addresses actually tested, even on a partial final batch.
             let hashes = rotations.script_hashes(k);
             if let Some((lane, addr)) = pattern.first_match(&hashes) {
@@ -349,7 +349,7 @@ mod tests {
     }
 
     /// Use a public fixture from v0.2.0. The same accepted key must be the
-    /// first hit for all three filters, in lane 1 of the final batch. Never
+    /// first hit for all three filters, in lane 13 of the final batch. Never
     /// allow a deterministic seed source outside the unit tests.
     #[test]
     #[ignore = "release-mode fixed-work search through verified WIF encoding"]

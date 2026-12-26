@@ -310,9 +310,7 @@ pub fn check_batch_hashing() -> io::Result<()> {
         for (hash, check) in hashes.iter().zip(checksums(&hashes)) {
             encode_public(&h, &mut key);
             if script_hash(&key) != *hash || checksum(hash) != check {
-                return Err(io::Error::other(
-                    "four-way hash or checksum self-test failed",
-                ));
+                return Err(io::Error::other("batch hash or checksum self-test failed"));
             }
             times_x(&mut h);
             offset += 1;
@@ -402,7 +400,7 @@ pub fn checksum(hash: &ScriptHash) -> u32 {
     u32::from_be_bytes(digest[..4].try_into().expect("SHA-256 digest has 32 bytes"))
 }
 
-/// Checksums for four short postfix comparisons without a selective prefix.
+/// Checksums for a batch of short postfix comparisons without a selective prefix.
 pub fn checksums(hashes: &[ScriptHash; ripemd4::LANES]) -> [u32; ripemd4::LANES] {
     #[cfg(all(
         not(feature = "portable"),

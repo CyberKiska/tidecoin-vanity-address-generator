@@ -44,8 +44,8 @@ mod stage_costs {
         Sha256::digest(data).into()
     }
 
-    // Same four-lane API in both cases, with the generic SHA-256 implementation.
-    fn generic<const COPY: bool>(r: &Rotations, k: usize) -> [ScriptHash; 4] {
+    // Same batch API in both cases, with the generic SHA-256 implementation.
+    fn generic<const COPY: bool>(r: &Rotations, k: usize) -> [ScriptHash; ripemd4::LANES] {
         let keys = std::array::from_fn(|i| {
             let body = r.body(k + i);
             if COPY {

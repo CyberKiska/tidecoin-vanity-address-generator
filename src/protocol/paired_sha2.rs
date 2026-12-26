@@ -4,7 +4,7 @@
 //! Only public search inputs reach this module. Export uses RustCrypto.
 
 use super::{Body, KEY_HEADER, ScriptHash};
-use crate::ripemd4;
+use crate::ripemd4::{self, LANES};
 
 #[cfg(target_arch = "aarch64")]
 mod arm;
@@ -48,9 +48,22 @@ const K: [[u32; 4]; 16] = [
     [0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2],
 ];
 
+/// Apply a paired function to a whole batch. A macro, because functions with
+/// target features cannot be passed as `Fn`.
+macro_rules! in_pairs {
+    ($hash:ident, $inputs:expr) => {{
+        let mut outputs = [Default::default(); LANES];
+        let pairs = outputs.as_chunks_mut().0.iter_mut();
+        for (out, &pair) in pairs.zip($inputs.as_chunks().0) {
+            *out = $hash(pair);
+        }
+        outputs
+    }};
+}
+
 /// The 898-byte message occupies 15 blocks. Read 13 full blocks from the
 /// packed window and assemble only the two blocks containing metadata.
-/// Keep one copy of this loop for the two calls in each four-key batch.
+/// Keep one copy of this loop.
 #[cfg_attr(target_arch = "aarch64", target_feature(enable = "sha2"))]
 #[cfg_attr(target_arch = "x86_64", target_feature(enable = "sha,ssse3"))]
 #[inline(never)]
@@ -96,13 +109,9 @@ fn scripts(ids: [ScriptHash; 2]) -> [[u8; 32]; 2] {
 
 #[cfg_attr(target_arch = "aarch64", target_feature(enable = "sha2"))]
 #[cfg_attr(target_arch = "x86_64", target_feature(enable = "sha,ssse3"))]
-pub(super) fn script_hashes([a, b, c, d]: [&Body; 4]) -> [ScriptHash; 4] {
-    let [a, b] = keys([a, b]);
-    let [c, d] = keys([c, d]);
-    let [a, b, c, d] = ripemd4::digest(&[a, b, c, d]);
-    let [a, b] = scripts([a, b]);
-    let [c, d] = scripts([c, d]);
-    ripemd4::digest(&[a, b, c, d])
+pub(super) fn script_hashes(bodies: [&Body; LANES]) -> [ScriptHash; LANES] {
+    let ids = ripemd4::digest(&in_pairs!(keys, bodies));
+    ripemd4::digest(&in_pairs!(scripts, ids))
 }
 
 #[cfg_attr(target_arch = "aarch64", target_feature(enable = "sha2"))]
@@ -134,10 +143,8 @@ fn checksum_pair(hashes: [ScriptHash; 2]) -> [u32; 2] {
 
 #[cfg_attr(target_arch = "aarch64", target_feature(enable = "sha2"))]
 #[cfg_attr(target_arch = "x86_64", target_feature(enable = "sha,ssse3"))]
-pub(super) fn checksums([a, b, c, d]: [ScriptHash; 4]) -> [u32; 4] {
-    let [a, b] = checksum_pair([a, b]);
-    let [c, d] = checksum_pair([c, d]);
-    [a, b, c, d]
+pub(super) fn checksums(hashes: [ScriptHash; LANES]) -> [u32; LANES] {
+    in_pairs!(checksum_pair, hashes)
 }
 
 #[cfg(test)]
