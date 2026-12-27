@@ -24,10 +24,10 @@ use crate::ripemd4;
             target_endian = "little",
             feature = "arm-sha2"
         ),
-        all(target_arch = "x86_64", feature = "x86-sha2")
+        target_arch = "x86_64"
     )
 ))]
-mod paired_sha2;
+mod batch_sha2;
 mod wif;
 
 pub const ALPHABET: &[u8; 58] = b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
@@ -268,12 +268,11 @@ impl Rotations {
                     target_endian = "little",
                     feature = "arm-sha2"
                 ),
-                all(target_arch = "x86_64", feature = "x86-sha2")
+                target_arch = "x86_64"
             )
         ))]
-        if paired_sha2::available() {
-            // SAFETY: all features required by the paired backend were just checked.
-            return unsafe { paired_sha2::script_hashes(bodies) };
+        if let Some(hashes) = batch_sha2::script_hashes(&bodies) {
+            return hashes;
         }
 
         let keys = bodies.map(|body| {
@@ -410,12 +409,11 @@ pub fn checksums(hashes: &[ScriptHash; ripemd4::LANES]) -> [u32; ripemd4::LANES]
                 target_endian = "little",
                 feature = "arm-sha2"
             ),
-            all(target_arch = "x86_64", feature = "x86-sha2")
+            target_arch = "x86_64"
         )
     ))]
-    if paired_sha2::available() {
-        // SAFETY: all features required by the paired backend were just checked.
-        return unsafe { paired_sha2::checksums(*hashes) };
+    if let Some(checks) = batch_sha2::checksums(hashes) {
+        return checks;
     }
     hashes.each_ref().map(checksum)
 }

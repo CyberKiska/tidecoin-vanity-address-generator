@@ -6,23 +6,12 @@ use std::arch::aarch64::{
     vrev32q_u8, vsha256h2q_u32, vsha256hq_u32, vsha256su0q_u32, vsha256su1q_u32, vst1q_u8,
 };
 
-pub(super) type State = [uint32x4_t; 2];
-
-#[inline]
-pub(super) fn available() -> bool {
-    std::arch::is_aarch64_feature_detected!("sha2")
-}
+type State = [uint32x4_t; 2];
 
 #[inline]
 #[target_feature(enable = "sha2")]
-pub(super) fn initial() -> State {
-    IV.each_ref().map(|v| words(v))
-}
-
-#[inline]
-#[target_feature(enable = "sha2")]
-pub(super) fn first_word(state: State) -> u32 {
-    std::arch::aarch64::vgetq_lane_u32::<0>(state[0])
+pub(super) fn initial() -> [State; 2] {
+    [IV.each_ref().map(|v| words(v)); 2]
 }
 
 #[inline]
@@ -34,14 +23,16 @@ fn words(src: &[u32; 4]) -> uint32x4_t {
 
 #[inline]
 #[target_feature(enable = "sha2")]
-pub(super) fn serialize(state: State) -> [u8; 32] {
-    let mut out = [0; 32];
-    for (v, bytes) in state.into_iter().zip(out.as_chunks_mut::<16>().0) {
-        let be = vrev32q_u8(vreinterpretq_u8_u32(v));
-        // SAFETY: bytes has space for all 16 output bytes.
-        unsafe { vst1q_u8(bytes.as_mut_ptr(), be) };
-    }
-    out
+pub(super) fn serialize(states: [State; 2]) -> [[u8; 32]; 2] {
+    states.map(|state| {
+        let mut out = [0; 32];
+        for (v, bytes) in state.into_iter().zip(out.as_chunks_mut::<16>().0) {
+            let be = vrev32q_u8(vreinterpretq_u8_u32(v));
+            // SAFETY: bytes has space for all 16 output bytes.
+            unsafe { vst1q_u8(bytes.as_mut_ptr(), be) };
+        }
+        out
+    })
 }
 
 #[inline]

@@ -3,49 +3,39 @@
 
 use super::{Block, IV, K};
 use std::arch::x86_64::{
-    __m128i, _mm_add_epi32, _mm_alignr_epi8, _mm_cvtsi128_si32, _mm_loadu_si128, _mm_set_epi32,
-    _mm_setr_epi8, _mm_sha256msg1_epu32, _mm_sha256msg2_epu32, _mm_sha256rnds2_epu32,
-    _mm_shuffle_epi8, _mm_shuffle_epi32, _mm_srli_si128, _mm_storeu_si128, _mm_unpackhi_epi64,
-    _mm_unpacklo_epi64,
+    __m128i, _mm_add_epi32, _mm_alignr_epi8, _mm_loadu_si128, _mm_set_epi32, _mm_setr_epi8,
+    _mm_sha256msg1_epu32, _mm_sha256msg2_epu32, _mm_sha256rnds2_epu32, _mm_shuffle_epi8,
+    _mm_shuffle_epi32, _mm_storeu_si128, _mm_unpackhi_epi64, _mm_unpacklo_epi64,
 };
 
-pub(super) type State = [__m128i; 2];
-
-#[inline]
-pub(super) fn available() -> bool {
-    std::is_x86_feature_detected!("sha") && std::is_x86_feature_detected!("ssse3")
-}
+type State = [__m128i; 2];
 
 #[inline]
 #[target_feature(enable = "sha,ssse3")]
-pub(super) fn initial() -> State {
+pub(super) fn initial() -> [State; 2] {
     let [[a, b, c, d], [e, f, g, h]] = IV.map(|v| v.map(|x| x as i32));
     // High to low lanes. Each two rounds exchange the halves.
-    [_mm_set_epi32(a, b, e, f), _mm_set_epi32(c, d, g, h)]
+    [[_mm_set_epi32(a, b, e, f), _mm_set_epi32(c, d, g, h)]; 2]
 }
 
 #[inline]
 #[target_feature(enable = "sha,ssse3")]
-pub(super) fn first_word([abef, _]: State) -> u32 {
-    _mm_cvtsi128_si32(_mm_srli_si128::<12>(abef)) as u32
-}
-
-#[inline]
-#[target_feature(enable = "sha,ssse3")]
-pub(super) fn serialize([abef, cdgh]: State) -> [u8; 32] {
-    // In memory order the unpacked halves are BADC and FEHG. Reversing
-    // each eight-byte pair also converts each word to big-endian bytes.
-    let swap = _mm_setr_epi8(7, 6, 5, 4, 3, 2, 1, 0, 15, 14, 13, 12, 11, 10, 9, 8);
-    let halves = [
-        _mm_unpackhi_epi64(abef, cdgh),
-        _mm_unpacklo_epi64(abef, cdgh),
-    ];
-    let mut out = [0; 32];
-    for (v, dest) in halves.into_iter().zip(out.as_chunks_mut::<16>().0) {
-        // SAFETY: the unaligned store writes exactly one 16-byte chunk.
-        unsafe { _mm_storeu_si128(dest.as_mut_ptr().cast(), _mm_shuffle_epi8(v, swap)) };
-    }
-    out
+pub(super) fn serialize(states: [State; 2]) -> [[u8; 32]; 2] {
+    states.map(|[abef, cdgh]| {
+        // In memory order the unpacked halves are BADC and FEHG. Reversing
+        // each eight-byte pair also converts each word to big-endian bytes.
+        let swap = _mm_setr_epi8(7, 6, 5, 4, 3, 2, 1, 0, 15, 14, 13, 12, 11, 10, 9, 8);
+        let halves = [
+            _mm_unpackhi_epi64(abef, cdgh),
+            _mm_unpacklo_epi64(abef, cdgh),
+        ];
+        let mut out = [0; 32];
+        for (v, dest) in halves.into_iter().zip(out.as_chunks_mut::<16>().0) {
+            // SAFETY: the unaligned store writes exactly one 16-byte chunk.
+            unsafe { _mm_storeu_si128(dest.as_mut_ptr().cast(), _mm_shuffle_epi8(v, swap)) };
+        }
+        out
+    })
 }
 
 #[inline]

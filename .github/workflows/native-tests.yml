@@ -80,7 +80,7 @@ jobs:
         run: rustup run "$TDC_RUST" cargo fmt --all -- --check
       - name: Clippy
         run: rustup run "$TDC_RUST" cargo clippy --locked --target "$TDC_TARGET" --all-targets -- -D warnings
-      - name: Identify the native Keccak backend and test x86 Keccak and paired SHA-256
+      - name: Identify the native Keccak backend and test x86 Keccak and batch hashing
         run: |
           # Probe the runner independently of RustCrypto. Only the forced
           # test builds below get target features, never the dispatch tests.
@@ -101,13 +101,24 @@ jobs:
           if [[ "$TDC_TARGET" == aarch64-* ]]; then
             if has_features sha3; then backend=aarch64_sha3; fi
           else
-            # This backend is opt-in. --all-features also selects portable.
+            # Test every hash backend this CPU supports, whether or not the search
+            # selects it. Paired SHA-256 is opt-in. --all-features also selects portable.
             rustup run "$TDC_RUST" cargo test --release --locked --target "$TDC_TARGET" \
               --features x86-sha2 --bin tdc-vanity -- --include-ignored --show-output \
-              paired_keys_match_sha256_at_every_alignment batches_match_single_key_hashes batch_hash_corpus \
-              | tee "$RUNNER_TEMP/paired-sha2.log"
-            if has_features sha ssse3; then
-              grep -Fq 'PASS SHA-256: paired x86_64 hashing at 16 alignments' "$RUNNER_TEMP/paired-sha2.log"
+              batches_match_rustcrypto_at_every_alignment batches_match_single_key_hashes batch_hash_corpus \
+              ripemd4:: avx2_sampler_matches_the_scalar_scan \
+              | tee "$RUNNER_TEMP/batches.log"
+            tested() { grep -Fq "PASS $1" "$RUNNER_TEMP/batches.log"; }
+            tested 'RIPEMD-160: sse2'
+            if has_features sha ssse3; then tested 'SHA-256: paired hashing'; fi
+            if has_features avx2; then
+              tested 'SHA-256: avx2 hashing'
+              tested 'RIPEMD-160: avx2'
+              tested 'preview sampler: AVX2'
+            fi
+            if has_features avx512f avx512bw; then
+              tested 'SHA-256: avx512 hashing'
+              tested 'RIPEMD-160: avx512'
             fi
             if has_features avx2 bmi1 bmi2; then
               test_keccak avx2 +avx2,+bmi1,+bmi2

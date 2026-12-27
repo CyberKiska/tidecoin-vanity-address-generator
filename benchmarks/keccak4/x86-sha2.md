@@ -8,10 +8,10 @@ opposite answers for the combined workload.
 ## What changed
 
 The locked RustCrypto backend already uses SHA-NI on this CPU. With
-`--features x86-sha2`, the [x86 implementation](../../src/protocol/paired_sha2/x86.rs)
+`--features x86-sha2`, the [x86 implementation](../../src/protocol/batch_sha2/x86.rs)
 interleaves rounds for two independent inputs. It keeps each state in
 the layout used by SHA256RNDS2 across all 15 blocks of an identity.
-Both architectures share [block assembly and padding](../../src/protocol/paired_sha2.rs).
+Both architectures share [block assembly and padding](../../src/protocol/batch_sha2.rs).
 The middle 13 blocks come directly from each public rotation window.
 
 Pairing covers the public identity, redeem script and batched address
