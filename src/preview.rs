@@ -491,21 +491,66 @@ fn mkgauss(lanes: &mut impl Lanes, slot: usize) -> i32 {
 /// index is one plus the number of entries above r1: a branch-free count the
 /// compiler can vectorize. r0 supplies the sign and the zero test.
 fn cdt(r0: u64, r1: u64) -> i32 {
-    const LOW63: u64 = !(1 << 63);
-    let neg = (r0 >> 63) as i32;
-    let nonzero = ((r0 & LOW63).wrapping_sub(GAUSS[0]) >> 63) ^ 1;
     let r1 = r1 & LOW63;
     // For 63-bit values, the top bit of r1 - g is set exactly when r1 < g.
     let above: u64 = GAUSS[1..].iter().map(|&g| r1.wrapping_sub(g) >> 63).sum();
-    let v = ((1 + above) & nonzero.wrapping_neg()) as i32;
+    signed(r0, 1 + above)
+}
+
+const LOW63: u64 = !(1 << 63);
+
+#[inline(always)]
+fn signed(r0: u64, index: u64) -> i32 {
+    let neg = (r0 >> 63) as i32;
+    let nonzero = ((r0 & LOW63).wrapping_sub(GAUSS[0]) >> 63) ^ 1;
+    let v = (index & nonzero.wrapping_neg()) as i32;
     (v ^ -neg) + neg
 }
 
-/// Falcon's poly_small_mkgauss: resample the last coefficient until the sum is
-/// odd, which keeps the resultant with x^N + 1 odd.
 fn sample(lanes: &mut impl Lanes, slot: usize, f: &mut [i8; N]) {
-    let mut parity = 0;
-    let mut u = 0;
+    #[cfg(all(target_arch = "x86_64", not(feature = "portable")))]
+    if is_x86_feature_detected!("avx2") {
+        // SAFETY: the only required target feature was just checked.
+        return unsafe { sample_avx2(lanes, slot, f) };
+    }
+    sample_from(0, lanes, slot, f);
+}
+
+/// Four coefficients at a time, so that every table entry is compared with
+/// eight draws in two vectors. Reads the stream in the same order as
+/// sample_from, which finishes the polynomial.
+#[cfg(all(target_arch = "x86_64", not(feature = "portable")))]
+#[target_feature(enable = "avx2")]
+fn sample_avx2(lanes: &mut impl Lanes, slot: usize, f: &mut [i8; N]) {
+    const HEAD: usize = N - 4;
+    let mut draws = Zeroizing::new([[0; 8]; 2]);
+    let [r0, r1] = &mut *draws;
+    for block in f[..HEAD].as_chunks_mut::<4>().0 {
+        for i in 0..8 {
+            r0[i] = lanes.next(slot);
+            r1[i] = lanes.next(slot) & LOW63;
+        }
+        let mut index = [1; 8];
+        for &g in &GAUSS[1..] {
+            for i in 0..8 {
+                index[i] += r1[i].wrapping_sub(g) >> 63;
+            }
+        }
+        for (i, out) in block.iter_mut().enumerate() {
+            // Two table indices add up to at most 52.
+            *out =
+                (signed(r0[2 * i], index[2 * i]) + signed(r0[2 * i + 1], index[2 * i + 1])) as i8;
+        }
+    }
+    sample_from(HEAD, lanes, slot, f);
+}
+
+/// Falcon's poly_small_mkgauss from coefficient `start`: resample the last
+/// coefficient until the sum is odd, which keeps the resultant with x^N + 1 odd.
+#[inline(always)]
+fn sample_from(start: usize, lanes: &mut impl Lanes, slot: usize, f: &mut [i8; N]) {
+    let mut parity = f[..start].iter().fold(0, |sum, &x| sum ^ i32::from(x)) & 1;
+    let mut u = start;
     while u < N {
         let s = mkgauss(lanes, slot);
         if !(-127..=127).contains(&s) {
@@ -739,6 +784,28 @@ mod tests {
         fn next(&mut self, slot: usize) -> u64 {
             self.0.next(slot)
         }
+    }
+
+    #[cfg(all(target_arch = "x86_64", not(feature = "portable")))]
+    #[test]
+    fn avx2_sampler_matches_the_scalar_scan() {
+        if !is_x86_feature_detected!("avx2") {
+            println!("SKIP preview sampler: AVX2 not available");
+            return;
+        }
+        let (mut a, mut b) = (SeparateLanes::new(), SeparateLanes::new());
+        for seed in fixture_seeds(256, 0) {
+            let (mut f, mut g) = ([0; N], [0; N]);
+            a.reset(0, &seed);
+            b.reset(0, &seed);
+            // SAFETY: the only required target feature was just checked.
+            unsafe { sample_avx2(&mut *a, 0, &mut f) };
+            sample_from(0, &mut *b, 0, &mut g);
+            assert_eq!(f, g);
+            // The next draws agree only if both read the same number.
+            assert_eq!(a.next(0), b.next(0));
+        }
+        println!("PASS preview sampler: AVX2");
     }
 
     #[test]
