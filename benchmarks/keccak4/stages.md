@@ -62,6 +62,10 @@ equivalent generic and dispatched paths on x86 should be treated as noise.
 
 ## Where to spend the next optimization effort
 
+This plan describes `1aa1a8e`. The [16-key batches](batch16.md) carried out
+its x86-64 proposals and replaced the four-lane code measured here. See
+[what to try next](batch16.md#what-to-try-next) for the current list.
+
 The largest measured cost after a preview is computing the public script
 hash. To compare it with preview work, divide a billion by the
 [measured prefix rate](rates.csv) to get nanoseconds per trial. Estimate

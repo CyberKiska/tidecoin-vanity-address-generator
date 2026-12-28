@@ -2,7 +2,8 @@
 
 The [native Keccak comparison](keccak4/README.md) measures AVX2 and
 AVX-512VL on the same Xeon and ARM SHA3 on an Apple M1. It includes a
-common test fixture for revisions with different preview timers.
+common test fixture for revisions with different preview timers. The later
+[16-key batch study](keccak4/batch16.md) covers SIMD hashing on both CPUs.
 
 Use the same computer, compiler, dependencies and power settings for each pair.
 Keep the machine free of other CPU-intensive work. Record OS and CPU, Rust and

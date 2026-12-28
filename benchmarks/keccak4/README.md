@@ -8,6 +8,8 @@ Their prefix rates differed by less than 1%.
 
 The [public hashing and matching measurements](stages.md) break down
 the work after each preview and test two changes to data copying.
+The search now hashes [16 keys per batch](batch16.md), which changed these
+rates and made previews about half of the work on the Xeon.
 
 ## Tag comparison
 
@@ -54,6 +56,8 @@ Compared with that baseline, the AVX2 gains were 44.8% and 28.3%,
 and the AVX-512VL gains were 59.3% and 42.3%. The pooled gains were
 36.5% and 50.8%. Treat the sizes as estimates from one VM. Two rounds
 cannot resolve small changes or establish the best backend on other CPUs.
+A later five-round series with automatic dispatch measured +42.5% for
+`b75dd9b`, which has the same Keccak code ([samples](batch16.csv)).
 
 ## Independent runs with default dispatch
 

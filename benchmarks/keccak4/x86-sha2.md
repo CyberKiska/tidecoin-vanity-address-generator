@@ -1,5 +1,12 @@
 # Paired SHA-256 on x86-64
 
+The search now hashes [16 keys per batch](batch16.md) and prefers AVX-512
+to this path. The option only affects CPUs with SHA-NI and no AVX-512BW. In
+the batch study it was 5.8% slower than RustCrypto on an emulated CPU of that
+kind. An Ice Lake Xeon is a poor test for it: a similar Linux kernel routine
+gained [about 4% there and 98% on Zen 4](https://lists.infradead.org/pipermail/linux-arm-kernel/2024-May/926384.html).
+The measurements below describe the earlier four-key batches.
+
 **Keep this opt-in.** On a Xeon Platinum 8370C the public script hash took
 5.4% less time and a four-character suffix rejection took 28.6% less time.
 The overall search rate changed by only +0.4%. The two paired runs gave

@@ -1,0 +1,238 @@
+host,series,round,build,pattern,trials,seconds
+xeon,releases,1,v0.2.3,prefix,1048574,2.691958
+xeon,releases,1,v0.2.3,suffix,1048574,2.676879
+xeon,releases,1,v0.2.3,mixed,1048574,2.671750
+xeon,releases,1,b75dd9b,prefix,1048574,1.864119
+xeon,releases,1,b75dd9b,suffix,1048574,1.867177
+xeon,releases,1,b75dd9b,mixed,1048574,1.839805
+xeon,releases,1,d530973,prefix,1048574,0.758670
+xeon,releases,1,d530973,suffix,1048574,0.761075
+xeon,releases,1,d530973,mixed,1048574,0.825040
+xeon,releases,2,d530973,prefix,1048574,0.756757
+xeon,releases,2,d530973,suffix,1048574,0.757744
+xeon,releases,2,d530973,mixed,1048574,0.755973
+xeon,releases,2,b75dd9b,prefix,1048574,1.824543
+xeon,releases,2,b75dd9b,suffix,1048574,1.875496
+xeon,releases,2,b75dd9b,mixed,1048574,1.821063
+xeon,releases,2,v0.2.3,prefix,1048574,2.505710
+xeon,releases,2,v0.2.3,suffix,1048574,2.506339
+xeon,releases,2,v0.2.3,mixed,1048574,2.593169
+xeon,releases,3,v0.2.3,prefix,1048574,2.601626
+xeon,releases,3,v0.2.3,suffix,1048574,2.678429
+xeon,releases,3,v0.2.3,mixed,1048574,2.604294
+xeon,releases,3,b75dd9b,prefix,1048574,1.819549
+xeon,releases,3,b75dd9b,suffix,1048574,1.883286
+xeon,releases,3,b75dd9b,mixed,1048574,1.812697
+xeon,releases,3,d530973,prefix,1048574,0.759358
+xeon,releases,3,d530973,suffix,1048574,0.754975
+xeon,releases,3,d530973,mixed,1048574,0.758183
+xeon,releases,4,d530973,prefix,1048574,0.754360
+xeon,releases,4,d530973,suffix,1048574,0.758391
+xeon,releases,4,d530973,mixed,1048574,0.752557
+xeon,releases,4,b75dd9b,prefix,1048574,1.802467
+xeon,releases,4,b75dd9b,suffix,1048574,1.900271
+xeon,releases,4,b75dd9b,mixed,1048574,1.795709
+xeon,releases,4,v0.2.3,prefix,1048574,2.592157
+xeon,releases,4,v0.2.3,suffix,1048574,2.615664
+xeon,releases,4,v0.2.3,mixed,1048574,2.658653
+xeon,releases,5,v0.2.3,prefix,1048574,2.605002
+xeon,releases,5,v0.2.3,suffix,1048574,2.732950
+xeon,releases,5,v0.2.3,mixed,1048574,2.673462
+xeon,releases,5,b75dd9b,prefix,1048574,1.885361
+xeon,releases,5,b75dd9b,suffix,1048574,1.814223
+xeon,releases,5,b75dd9b,mixed,1048574,1.841236
+xeon,releases,5,d530973,prefix,1048574,0.759409
+xeon,releases,5,d530973,suffix,1048574,0.760113
+xeon,releases,5,d530973,mixed,1048574,0.753800
+m1,releases,1,v0.2.3,prefix,1048574,0.879724
+m1,releases,1,v0.2.3,suffix,1048574,0.839882
+m1,releases,1,v0.2.3,mixed,1048574,0.841804
+m1,releases,1,b75dd9b,prefix,1048574,0.852281
+m1,releases,1,b75dd9b,suffix,1048574,0.846298
+m1,releases,1,b75dd9b,mixed,1048574,0.844073
+m1,releases,1,d530973,prefix,1048574,0.791972
+m1,releases,1,d530973,suffix,1048574,0.755310
+m1,releases,1,d530973,mixed,1048574,0.751375
+m1,releases,2,d530973,prefix,1048574,0.753589
+m1,releases,2,d530973,suffix,1048574,0.753788
+m1,releases,2,d530973,mixed,1048574,0.752404
+m1,releases,2,b75dd9b,prefix,1048574,0.843732
+m1,releases,2,b75dd9b,suffix,1048574,0.841430
+m1,releases,2,b75dd9b,mixed,1048574,0.843611
+m1,releases,2,v0.2.3,prefix,1048574,0.839889
+m1,releases,2,v0.2.3,suffix,1048574,0.838746
+m1,releases,2,v0.2.3,mixed,1048574,0.839555
+m1,releases,3,v0.2.3,prefix,1048574,0.837474
+m1,releases,3,v0.2.3,suffix,1048574,0.839919
+m1,releases,3,v0.2.3,mixed,1048574,0.839110
+m1,releases,3,b75dd9b,prefix,1048574,0.841704
+m1,releases,3,b75dd9b,suffix,1048574,0.844491
+m1,releases,3,b75dd9b,mixed,1048574,0.843971
+m1,releases,3,d530973,prefix,1048574,0.753197
+m1,releases,3,d530973,suffix,1048574,0.752751
+m1,releases,3,d530973,mixed,1048574,0.753646
+m1,releases,4,d530973,prefix,1048574,0.751088
+m1,releases,4,d530973,suffix,1048574,0.754300
+m1,releases,4,d530973,mixed,1048574,0.751727
+m1,releases,4,b75dd9b,prefix,1048574,0.843501
+m1,releases,4,b75dd9b,suffix,1048574,0.842050
+m1,releases,4,b75dd9b,mixed,1048574,0.843435
+m1,releases,4,v0.2.3,prefix,1048574,0.840409
+m1,releases,4,v0.2.3,suffix,1048574,0.838595
+m1,releases,4,v0.2.3,mixed,1048574,0.839802
+m1,releases,5,v0.2.3,prefix,1048574,0.837172
+m1,releases,5,v0.2.3,suffix,1048574,0.839965
+m1,releases,5,v0.2.3,mixed,1048574,0.839592
+m1,releases,5,b75dd9b,prefix,1048574,0.843957
+m1,releases,5,b75dd9b,suffix,1048574,0.841253
+m1,releases,5,b75dd9b,mixed,1048574,0.848336
+m1,releases,5,d530973,prefix,1048574,0.754093
+m1,releases,5,d530973,suffix,1048574,0.758992
+m1,releases,5,d530973,mixed,1048574,0.752372
+m1,releases,6,d530973,prefix,1048574,0.751956
+m1,releases,6,d530973,suffix,1048574,0.754543
+m1,releases,6,d530973,mixed,1048574,0.752779
+m1,releases,6,b75dd9b,prefix,1048574,0.844026
+m1,releases,6,b75dd9b,suffix,1048574,0.841275
+m1,releases,6,b75dd9b,mixed,1048574,0.843493
+m1,releases,6,v0.2.3,prefix,1048574,0.839678
+m1,releases,6,v0.2.3,suffix,1048574,0.837716
+m1,releases,6,v0.2.3,mixed,1048574,0.839740
+m1,releases,7,v0.2.3,prefix,1048574,0.839320
+m1,releases,7,v0.2.3,suffix,1048574,0.837481
+m1,releases,7,v0.2.3,mixed,1048574,0.841349
+m1,releases,7,b75dd9b,prefix,1048574,0.842825
+m1,releases,7,b75dd9b,suffix,1048574,0.869538
+m1,releases,7,b75dd9b,mixed,1048574,0.843712
+m1,releases,7,d530973,prefix,1048574,0.754449
+m1,releases,7,d530973,suffix,1048574,0.758928
+m1,releases,7,d530973,mixed,1048574,0.764807
+m1,releases,8,d530973,prefix,1048574,0.756396
+m1,releases,8,d530973,suffix,1048574,0.756400
+m1,releases,8,d530973,mixed,1048574,0.768115
+m1,releases,8,b75dd9b,prefix,1048574,0.846552
+m1,releases,8,b75dd9b,suffix,1048574,0.851964
+m1,releases,8,b75dd9b,mixed,1048574,0.856698
+m1,releases,8,v0.2.3,prefix,1048574,0.850068
+m1,releases,8,v0.2.3,suffix,1048574,0.850722
+m1,releases,8,v0.2.3,mixed,1048574,0.849424
+m1,releases,9,v0.2.3,prefix,1048574,0.851984
+m1,releases,9,v0.2.3,suffix,1048574,0.853047
+m1,releases,9,v0.2.3,mixed,1048574,0.907162
+m1,releases,9,b75dd9b,prefix,1048574,0.849098
+m1,releases,9,b75dd9b,suffix,1048574,0.856120
+m1,releases,9,b75dd9b,mixed,1048574,0.856921
+m1,releases,9,d530973,prefix,1048574,0.763016
+m1,releases,9,d530973,suffix,1048574,0.765819
+m1,releases,9,d530973,mixed,1048574,0.766991
+m1,releases,10,d530973,prefix,1048574,0.765494
+m1,releases,10,d530973,suffix,1048574,0.764244
+m1,releases,10,d530973,mixed,1048574,0.764258
+m1,releases,10,b75dd9b,prefix,1048574,0.856754
+m1,releases,10,b75dd9b,suffix,1048574,0.851271
+m1,releases,10,b75dd9b,mixed,1048574,0.849823
+m1,releases,10,v0.2.3,prefix,1048574,0.846204
+m1,releases,10,v0.2.3,suffix,1048574,0.849458
+m1,releases,10,v0.2.3,mixed,1048574,0.847683
+xeon,steps,1,b75dd9b,prefix,1048574,1.854228
+xeon,steps,1,b75dd9b,suffix,1048574,1.908573
+xeon,steps,1,b75dd9b,mixed,1048574,1.833191
+xeon,steps,1,4611288,prefix,1048574,1.433617
+xeon,steps,1,4611288,suffix,1048574,1.362886
+xeon,steps,1,4611288,mixed,1048574,1.357004
+xeon,steps,1,3662455,prefix,1048574,1.305961
+xeon,steps,1,3662455,suffix,1048574,1.317247
+xeon,steps,1,3662455,mixed,1048574,1.306411
+xeon,steps,1,ad0e6e0,prefix,1048574,0.771118
+xeon,steps,1,ad0e6e0,suffix,1048574,0.767147
+xeon,steps,1,ad0e6e0,mixed,1048574,0.770965
+xeon,steps,1,b75dd9b avx2,prefix,1048574,2.004603
+xeon,steps,1,b75dd9b avx2,suffix,1048574,2.025510
+xeon,steps,1,b75dd9b avx2,mixed,1048574,1.960284
+xeon,steps,1,ad0e6e0 avx2,prefix,1048574,1.428873
+xeon,steps,1,ad0e6e0 avx2,suffix,1048574,1.419463
+xeon,steps,1,ad0e6e0 avx2,mixed,1048574,1.418583
+xeon,steps,1,ad0e6e0 avx2 x86-sha2,prefix,1048574,1.499305
+xeon,steps,1,ad0e6e0 avx2 x86-sha2,suffix,1048574,1.359564
+xeon,steps,1,ad0e6e0 avx2 x86-sha2,mixed,1048574,1.366987
+xeon,steps,2,ad0e6e0 avx2 x86-sha2,prefix,1048574,1.583124
+xeon,steps,2,ad0e6e0 avx2 x86-sha2,suffix,1048574,1.600902
+xeon,steps,2,ad0e6e0 avx2 x86-sha2,mixed,1048574,1.639133
+xeon,steps,2,ad0e6e0 avx2,prefix,1048574,1.518318
+xeon,steps,2,ad0e6e0 avx2,suffix,1048574,1.418588
+xeon,steps,2,ad0e6e0 avx2,mixed,1048574,1.421943
+xeon,steps,2,b75dd9b avx2,prefix,1048574,1.959892
+xeon,steps,2,b75dd9b avx2,suffix,1048574,2.032343
+xeon,steps,2,b75dd9b avx2,mixed,1048574,1.936231
+xeon,steps,2,ad0e6e0,prefix,1048574,0.774773
+xeon,steps,2,ad0e6e0,suffix,1048574,0.852753
+xeon,steps,2,ad0e6e0,mixed,1048574,0.772037
+xeon,steps,2,3662455,prefix,1048574,1.307156
+xeon,steps,2,3662455,suffix,1048574,1.311964
+xeon,steps,2,3662455,mixed,1048574,1.307718
+xeon,steps,2,4611288,prefix,1048574,1.362154
+xeon,steps,2,4611288,suffix,1048574,1.371787
+xeon,steps,2,4611288,mixed,1048574,1.359275
+xeon,steps,2,b75dd9b,prefix,1048574,1.893491
+xeon,steps,2,b75dd9b,suffix,1048574,1.854769
+xeon,steps,2,b75dd9b,mixed,1048574,1.838052
+xeon,steps,3,b75dd9b,prefix,1048574,1.840580
+xeon,steps,3,b75dd9b,suffix,1048574,1.880637
+xeon,steps,3,b75dd9b,mixed,1048574,1.888814
+xeon,steps,3,4611288,prefix,1048574,1.372074
+xeon,steps,3,4611288,suffix,1048574,1.363020
+xeon,steps,3,4611288,mixed,1048574,1.359053
+xeon,steps,3,3662455,prefix,1048574,1.311281
+xeon,steps,3,3662455,suffix,1048574,1.313548
+xeon,steps,3,3662455,mixed,1048574,1.304590
+xeon,steps,3,ad0e6e0,prefix,1048574,0.777107
+xeon,steps,3,ad0e6e0,suffix,1048574,0.767963
+xeon,steps,3,ad0e6e0,mixed,1048574,0.854108
+xeon,steps,3,b75dd9b avx2,prefix,1048574,1.953221
+xeon,steps,3,b75dd9b avx2,suffix,1048574,2.026664
+xeon,steps,3,b75dd9b avx2,mixed,1048574,1.940832
+xeon,steps,3,ad0e6e0 avx2,prefix,1048574,1.471492
+xeon,steps,3,ad0e6e0 avx2,suffix,1048574,1.482287
+xeon,steps,3,ad0e6e0 avx2,mixed,1048574,1.575053
+xeon,steps,3,ad0e6e0 avx2 x86-sha2,prefix,1048574,1.594419
+xeon,steps,3,ad0e6e0 avx2 x86-sha2,suffix,1048574,1.593103
+xeon,steps,3,ad0e6e0 avx2 x86-sha2,mixed,1048574,1.590909
+xeon,steps,4,ad0e6e0 avx2 x86-sha2,prefix,1048574,1.593379
+xeon,steps,4,ad0e6e0 avx2 x86-sha2,suffix,1048574,1.596613
+xeon,steps,4,ad0e6e0 avx2 x86-sha2,mixed,1048574,1.588748
+xeon,steps,4,ad0e6e0 avx2,prefix,1048574,1.522099
+xeon,steps,4,ad0e6e0 avx2,suffix,1048574,1.421727
+xeon,steps,4,ad0e6e0 avx2,mixed,1048574,1.435791
+xeon,steps,4,b75dd9b avx2,prefix,1048574,1.934045
+xeon,steps,4,b75dd9b avx2,suffix,1048574,2.015628
+xeon,steps,4,b75dd9b avx2,mixed,1048574,1.987847
+xeon,steps,4,ad0e6e0,prefix,1048574,0.807418
+xeon,steps,4,ad0e6e0,suffix,1048574,0.770927
+xeon,steps,4,ad0e6e0,mixed,1048574,0.774982
+xeon,steps,4,3662455,prefix,1048574,1.310689
+xeon,steps,4,3662455,suffix,1048574,1.310085
+xeon,steps,4,3662455,mixed,1048574,1.311931
+xeon,steps,4,4611288,prefix,1048574,1.370956
+xeon,steps,4,4611288,suffix,1048574,1.361855
+xeon,steps,4,4611288,mixed,1048574,1.444587
+xeon,steps,4,b75dd9b,prefix,1048574,1.860239
+xeon,steps,4,b75dd9b,suffix,1048574,1.895041
+xeon,steps,4,b75dd9b,mixed,1048574,1.837155
+xeon,steps,1,v0.2.3,prefix,1048574,2.684355
+xeon,steps,1,v0.2.3,suffix,1048574,2.775981
+xeon,steps,1,v0.2.3,mixed,1048574,2.666101
+xeon,steps,1,b75dd9b avx2 soft-sha,prefix,1048574,6.082906
+xeon,steps,1,b75dd9b avx2 soft-sha,suffix,1048574,6.199771
+xeon,steps,1,b75dd9b avx2 soft-sha,mixed,1048574,6.226310
+xeon,steps,1,ad0e6e0 avx2 soft-sha,prefix,1048574,1.410552
+xeon,steps,1,ad0e6e0 avx2 soft-sha,suffix,1048574,1.468174
+xeon,steps,1,ad0e6e0 avx2 soft-sha,mixed,1048574,1.409734
+xeon,steps,2,ad0e6e0 avx2 soft-sha,prefix,1048574,1.409264
+xeon,steps,2,ad0e6e0 avx2 soft-sha,suffix,1048574,1.462823
+xeon,steps,2,ad0e6e0 avx2 soft-sha,mixed,1048574,1.465033
+xeon,steps,2,b75dd9b avx2 soft-sha,prefix,1048574,6.085240
+xeon,steps,2,b75dd9b avx2 soft-sha,suffix,1048574,6.165760
+xeon,steps,2,b75dd9b avx2 soft-sha,mixed,1048574,6.089367
+xeon,steps,2,v0.2.3,prefix,1048574,2.737379
+xeon,steps,2,v0.2.3,suffix,1048574,2.719440
+xeon,steps,2,v0.2.3,mixed,1048574,2.651938

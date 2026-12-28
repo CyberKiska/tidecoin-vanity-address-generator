@@ -1,5 +1,7 @@
 # Four-way RIPEMD-160 verification
 
+The code now hashes [16 keys per batch](keccak4/batch16.md). This page keeps the original four-lane measurements.
+
 These measurements cover a local change to [v0.2.0](https://github.com/CyberKiska/tidecoin-vanity-address-generator/commit/ed9f03ef23befc07463acfd78a2c156f43b0b094) on 17 December 2026. The published release and Git tag were left intact. See [search performance](../README.md#search-performance) for the results and [verification](../README.md#verification) for the test commands.
 
 ## Measurements

@@ -1,5 +1,8 @@
 # RIPEMD-160 input preparation on Apple M1
 
+Later work [interleaves four NEON batches](batch16.md) and takes 34 ns per
+input. This page describes the single four-lane batch.
+
 **Use constant padding arrays.** In the original release build, the
 compiler generated two calls to `_memset_pattern16` to set the padding
 and bit length across four lanes. Expressing those two arrays as
