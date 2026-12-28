@@ -79,7 +79,12 @@ jobs:
       - name: Format
         run: rustup run "$TDC_RUST" cargo fmt --all -- --check
       - name: Clippy
-        run: rustup run "$TDC_RUST" cargo clippy --locked --target "$TDC_TARGET" --all-targets -- -D warnings
+        run: |
+          # Each set compiles code that the others leave out.
+          for features in '' '--features x86-sha2' '--no-default-features --features portable'; do
+            # shellcheck disable=SC2086
+            rustup run "$TDC_RUST" cargo clippy --locked --target "$TDC_TARGET" --all-targets $features -- -D warnings
+          done
       - name: Identify the native Keccak backend and test x86 Keccak and batch hashing
         run: |
           # Probe the runner independently of RustCrypto. Only the forced
