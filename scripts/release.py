@@ -20,11 +20,11 @@ import zlib
 
 
 ROOT = Path(__file__).resolve().parents[1]
-RUST = "1.100.0"
+RUST = "1.101.0"
 TARGETS = ("aarch64-apple-darwin", "x86_64-unknown-linux-musl", "x86_64-pc-windows-msvc")
 # The only non-native build: a static musl executable from a glibc host.
 CROSS = {"x86_64-unknown-linux-gnu": "x86_64-unknown-linux-musl"}
-# The musl release in Rust 1.100's self-contained x86_64-unknown-linux-musl libc.a.
+# The musl release in Rust 1.101's self-contained x86_64-unknown-linux-musl libc.a.
 MUSL = "1.2.5"
 SOURCE_FILES = (
     "Cargo.toml", "Cargo.lock", "LICENSE", "README.md", "RELEASING.md",

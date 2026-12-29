@@ -33,12 +33,12 @@ Corresponding source: every release publishes `tdc-vanity-vX.Y.Z-source.zip` on 
 
 ## Rehearse locally
 
-Install Python 3.12 or later and Rust 1.100.0 using rustup. The hosted workflow pins Python 3.15.2. ZIP bytes depend on the Python build's zlib, which `build-info.json` records, so use the same Python build to reproduce an archive byte for byte. On macOS select Xcode and have `unzip` available. The Linux builder runs on an x86-64 GNU host with GCC 13, GNU binutils and Ubuntu 24.04 development headers, and builds the static `x86_64-unknown-linux-musl` executable with Rust's bundled musl; run `rustup target add --toolchain 1.100.0 x86_64-unknown-linux-musl` first. It checks that the extracted executable has no program interpreter and needs no shared libraries. On Windows use an x64 MSVC developer shell. Use a new, empty output directory. The build uses two fresh source, Cargo home and target directories, then compares the executables byte for byte. It independently packs both results, compares the ZIPs, and unpacks and runs one on its native target.
+Install Python 3.12 or later and Rust 1.101.0 using rustup. The hosted workflow pins Python 3.15.2. ZIP bytes depend on the Python build's zlib, which `build-info.json` records, so use the same Python build to reproduce an archive byte for byte. On macOS select Xcode and have `unzip` available. The Linux builder runs on an x86-64 GNU host with GCC 13, GNU binutils and Ubuntu 24.04 development headers, and builds the static `x86_64-unknown-linux-musl` executable with Rust's bundled musl; run `rustup target add --toolchain 1.101.0 x86_64-unknown-linux-musl` first. It checks that the extracted executable has no program interpreter and needs no shared libraries. On Windows use an x64 MSVC developer shell. Use a new, empty output directory. The build uses two fresh source, Cargo home and target directories, then compares the executables byte for byte. It independently packs both results, compares the ZIPs, and unpacks and runs one on its native target.
 
 ```sh
-rustup toolchain install 1.100.0 --profile minimal
+rustup toolchain install 1.101.0 --profile minimal
 python3 scripts/release.py build --source-archive --output /tmp/tdc-release-rehearsal
-rustup run 1.100.0 cargo install --locked --version '=0.19.5' cargo-deny
+rustup run 1.101.0 cargo install --locked --version '=0.19.5' cargo-deny
 bash scripts/release-audit.sh /tmp/tdc-release-rehearsal/dependency-audit.json
 python3 scripts/release.py checksums --target aarch64-apple-darwin --directory /tmp/tdc-release-rehearsal
 ```
