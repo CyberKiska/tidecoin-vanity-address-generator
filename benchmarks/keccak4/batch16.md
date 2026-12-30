@@ -2,8 +2,9 @@
 
 The worker now hashes 16 rotations at a time instead of four. On a Xeon
 with AVX-512 the search ran **3.4 times as fast as v0.2.3** and 2.4 times
-as fast as the branch before this change. On an Apple M1 it gained **11.6%**
-over v0.2.3. Both use one worker.
+as fast as the branch before this change. A performance core of an Apple M1
+gained **11.6%** over v0.2.3. Both use one worker. Eight workers on the M1
+gained [less](#rust-11010-and-eight-workers). The code shipped in v0.2.5.
 
 ## Results
 
@@ -37,6 +38,35 @@ older CPUs, which have different clock speeds and execution units.
 
 The two-stream SHA-NI build ranged from 1.36 to 1.64 seconds per pattern,
 wider than any other build. It stays opt-in.
+
+## Rust 1.101.0 and eight workers
+
+The rates above used Rust 1.100.1. The releases use Rust 1.101.0, so the
+comparison was repeated with all three versions built by it. On the M1,
+one worker ran six alternating rounds (series `rust-1.101.0`). Three more used
+`taskpolicy -b`, which keeps a process on the efficiency cores at reduced
+clock speed (series `rust-1.101.0-efficiency-cores`). Eight workers ran five
+paired rounds of [five-second searches](v0.2.5-steady.csv).
+
+| M1 trials/s | v0.2.3 | v0.2.4 | v0.2.5 | v0.2.5 against v0.2.3 |
+| --- | ---: | ---: | ---: | ---: |
+| One worker, performance core | 1,249,979 | 1,245,273 | 1,394,050 | +11.5% |
+| One worker, efficiency core | 446,454 | | 448,899 | +0.5% |
+| Eight workers, prefix | 6,402,914 | 6,378,026 | 6,746,707 | +5.4% |
+| Eight workers, suffix | 6,275,031 | 6,238,410 | 6,630,899 | +5.7% |
+| Eight workers, mixed | 6,278,437 | 6,315,272 | 6,665,582 | +6.2% |
+
+The eight-worker gain averages 5.7%, with a 95% interval of 5.3 to 6.2%. A
+macOS system process used three to four cores throughout, so the absolute
+rates are low and an idle M1 may gain a different amount. v0.2.4 matched
+v0.2.3 (−0.1%, interval −0.7 to +0.5%). Its changes target x86-64.
+
+The efficiency cores have fewer vector units. Interleaving four batches
+doubled RIPEMD-160 speed on the performance cores but added only 20% there.
+
+On the Xeon, five alternating rounds with one worker, after a warm-up round
+(series `rust-1.101.0`), gave 386,935 trials/s for v0.2.3, 557,975 for
+v0.2.4 and 1,296,702 for v0.2.5, **3.4 times v0.2.3**.
 
 ## Cost of each backend
 
@@ -97,6 +127,8 @@ each 730 ns trial. The estimates below come from isolated loops.
    is at most 3% and 1%. The rounding differs, so it could change which pair
    passes near the norm bound. That needs a separate decision.
 4. **AVX2 for the quotient and range checks.** At most 1.5% on the Xeon.
+5. **M1 efficiency cores.** They run half of the workers and gained nothing.
+   Find out which other stage lost the 20% gained in RIPEMD-160.
 
 ## Reproduction
 

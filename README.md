@@ -81,13 +81,18 @@ Unix file creation requests mode `0600` subject to the process umask. The miner 
 ## Search performance
 
 One worker searches **3.4 times as fast as v0.2.3** on an Intel Xeon
-Platinum 8370C with AVX-512, and **11.6% faster** on an Apple M1. These are
-short, fixed-work measurements on two hosts.
+Platinum 8370C with AVX-512, and **11.6% faster** on a performance core of
+an Apple M1. These are short, fixed-work measurements on two hosts.
 
-| CPU | v0.2.3 trials/s | `d530973` trials/s | Change |
+| CPU, one worker | v0.2.3 trials/s | `d530973` trials/s | Change |
 | --- | ---: | ---: | ---: |
 | Xeon, AVX-512 | 399,122 | 1,376,514 | 3.4 times |
-| Apple M1 | 1,240,137 | 1,384,100 | +11.6% |
+| Apple M1, performance core | 1,240,137 | 1,384,100 | +11.6% |
+
+v0.2.5 releases this code, built with Rust 1.101.0. Repeated with that
+compiler, the gains were 3.4 times on the Xeon and +11.5% on the M1. Eight
+workers on the M1 gained [5.7%](benchmarks/keccak4/batch16.md#rust-11010-and-eight-workers)
+over v0.2.3, because the efficiency cores gained nothing.
 
 Most of the Xeon gain comes from hashing [16 keys per batch](benchmarks/keccak4/batch16.md)
 in SIMD registers. That page also estimates CPUs without AVX-512, lists the
