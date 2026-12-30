@@ -21,7 +21,7 @@ permissions:
   contents: read
 
 env:
-  TDC_RUST: '1.100.0'
+  TDC_RUST: '1.101.0'
 
 # A called workflow sees the caller's github context, so github.workflow
 # separates release calls from direct runs. The native-tests- prefix keeps the
