@@ -41,9 +41,9 @@ wider than any other build. It stays opt-in.
 
 ## Rust 1.101.0 and eight workers
 
-The rates above used Rust 1.100.1. The releases use Rust 1.101.0, so the
-comparison was repeated with all three versions built by it. On the M1,
-one worker ran six alternating rounds (series `rust-1.101.0`). Three more used
+The rates above used Rust 1.100.1. The releases use Rust 1.101.0, so the M1
+comparison was repeated with all three versions built by it. One worker ran
+six alternating rounds (series `rust-1.101.0`). Three more rounds used
 `taskpolicy -b`, which keeps a process on the efficiency cores at reduced
 clock speed (series `rust-1.101.0-efficiency-cores`). Eight workers ran five
 paired rounds of [five-second searches](v0.2.5-steady.csv).
@@ -64,9 +64,7 @@ v0.2.3 (−0.1%, interval −0.7 to +0.5%). Its changes target x86-64.
 The efficiency cores have fewer vector units. Interleaving four batches
 doubled RIPEMD-160 speed on the performance cores but added only 20% there.
 
-On the Xeon, five alternating rounds with one worker, after a warm-up round
-(series `rust-1.101.0`), gave 386,935 trials/s for v0.2.3, 557,975 for
-v0.2.4 and 1,296,702 for v0.2.5, **3.4 times v0.2.3**.
+The Xeon has not been measured with Rust 1.101.0.
 
 ## Cost of each backend
 

@@ -89,8 +89,8 @@ an Apple M1. These are short, fixed-work measurements on two hosts.
 | Xeon, AVX-512 | 399,122 | 1,376,514 | 3.4 times |
 | Apple M1, performance core | 1,240,137 | 1,384,100 | +11.6% |
 
-v0.2.5 releases this code, built with Rust 1.101.0. Repeated with that
-compiler, the gains were 3.4 times on the Xeon and +11.5% on the M1. Eight
+v0.2.5 releases this code, built with Rust 1.101.0. That compiler gave the
+same gain on the M1 (+11.5%). The Xeon has not been measured with it. Eight
 workers on the M1 gained [5.7%](benchmarks/keccak4/batch16.md#rust-11010-and-eight-workers)
 over v0.2.3, because the efficiency cores gained nothing.
 
