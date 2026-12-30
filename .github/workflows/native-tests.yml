@@ -99,7 +99,8 @@ jobs:
           }
           backend=soft
           if [[ "$TDC_TARGET" == aarch64-* ]]; then
-            if has_features sha3; then backend=aarch64_sha3; fi
+            # The compiler does not recognize the runner's virtual CPU. Ask macOS.
+            if [[ "$(sysctl -n hw.optional.arm.FEAT_SHA3)" == 1 ]]; then backend=aarch64_sha3; fi
           else
             # This backend is opt-in. --all-features also selects portable.
             rustup run "$TDC_RUST" cargo test --release --locked --target "$TDC_TARGET" \
