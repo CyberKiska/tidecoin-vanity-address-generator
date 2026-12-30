@@ -6,6 +6,7 @@ use tempfile::TempDir;
 /// A directory that only this user can write to, whatever the umask or a
 /// default ACL on the temp directory allow.
 fn tempdir() -> io::Result<TempDir> {
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut dir = tempfile::Builder::new();
     #[cfg(unix)]
     dir.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
